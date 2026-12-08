@@ -1,0 +1,605 @@
+import streamDeck, {
+  action,
+  type DialAction,
+  type DialDownEvent,
+  type DialRotateEvent,
+  type DialUpEvent,
+  DeviceType,
+  type KeyAction,
+  type KeyDownEvent,
+  type KeyUpEvent,
+  SingletonAction,
+  type TouchTapEvent,
+  type WillAppearEvent,
+  type WillDisappearEvent
+} from "@elgato/streamdeck";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import type { Command } from "./bambu/commands.js";
+import { CommandRefusedError, PrinterOfflineError } from "./bambu/connection.js";
+import type { Stage } from "./bambu/state.js";
+import { type Alert, Fleet, type Printer } from "./fleet.js";
+import {
+  blankKeySvg,
+  COLORS,
+  countKeySvg,
+  type GaugeView,
+  jobKeySvg,
+  type LaneView,
+  printerKeySvg,
+  STAGE_COLORS,
+  stripRegionSvg,
+  type StripView,
+  textKeySvg,
+  trayKeySvg
+} from "./render.js";
+
+const PROFILE = "profiles/Print Deck+";
+const HOLD_MS = 650;
+const STOP_HOLD_MS = 2000;
+const TICK_MS = 1000;
+const BLINK_MS = 700;
+const TAKEOVER_MS = 6000;
+const CLEAR_MS = 10_000;
+const FEEDBACK_MS = 1600;
+const CONTROLS_IDLE_MS = 30_000;
+const TARGET_SEND_DELAY_MS = 900;
+const PROFILE_SWITCH_GRACE_MS = 1500;
+const SPEED_NAMES = ["", "SILENT", "STD", "SPORT", "LUDICROUS"];
+
+const fleet = new Fleet({
+  info: (message) => streamDeck.logger.info(message),
+  error: (message) => streamDeck.logger.error(message)
+});
+
+// ---- Deck state shared by the keys and dials
+
+let controls: { printer: number; until: number } | null = null;
+let stripMode: "dash" | "scoreboard" = "dash";
+let takeover: { view: StripView; until: number } | null = null;
+let alertCursor = -1;
+let frame = 0;
+let blinkOn = false;
+const dialFeedback = new Map<number, { text: string; tone: string; until: number }>();
+const keyFeedback = new Map<string, { kind: "ok" | "error"; label: string; until: number }>();
+/** Targets being dialled in, per printer, before they're sent. */
+const pending = new Map<string, number>();
+const pendingTimers = new Map<string, NodeJS.Timeout>();
+const lastImage = new Map<string, string>();
+
+const keys = new Set<KeyAction>();
+const dials = new Set<DialAction>();
+
+type KeyRole =
+  | { kind: "printer"; index: number }
+  | { kind: "job" }
+  | { kind: "alerts" }
+  | { kind: "tray"; index: number }
+  | { kind: "control"; name: ControlName }
+  | { kind: "none" };
+type ControlName = "pause" | "stop" | "light" | "speed" | "preheat" | "cool" | "back";
+
+const HOME_LAYOUT: KeyRole[][] = [
+  [{ kind: "printer", index: 0 }, { kind: "printer", index: 1 }, { kind: "job" }, { kind: "alerts" }],
+  [{ kind: "tray", index: 0 }, { kind: "tray", index: 1 }, { kind: "tray", index: 2 }, { kind: "tray", index: 3 }]
+];
+const CONTROLS_LAYOUT: KeyRole[][] = [
+  [{ kind: "control", name: "pause" }, { kind: "control", name: "stop" }, { kind: "control", name: "light" }, { kind: "alerts" }],
+  [{ kind: "control", name: "speed" }, { kind: "control", name: "preheat" }, { kind: "control", name: "cool" }, { kind: "control", name: "back" }]
+];
+
+function roleOf(key: KeyAction): KeyRole {
+  const at = key.coordinates;
+  if (!at) return { kind: "none" };
+  return (controls ? CONTROLS_LAYOUT : HOME_LAYOUT)[at.row]?.[at.column] ?? { kind: "none" };
+}
+
+// ---- Rendering
+
+function renderAll(): void {
+  for (const key of keys) void renderKey(key);
+  for (const dial of dials) void renderDial(dial);
+}
+
+async function renderKey(key: KeyAction): Promise<void> {
+  const svg = keyImage(key);
+  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+  if (lastImage.get(key.id) === data) return;
+  lastImage.set(key.id, data);
+  await key.setImage(data);
+}
+
+function keyImage(key: KeyAction): string {
+  const feedback = keyFeedback.get(key.id);
+  if (feedback && feedback.until > Date.now()) return textKeySvg({ label: feedback.label, feedback: feedback.kind });
+  const role = roleOf(key);
+  switch (role.kind) {
+    case "printer": {
+      const printer = fleet.printers[role.index];
+      return printer ? printerKeySvg(printerView(printer, role.index)) : blankKeySvg();
+    }
+    case "job":
+      return jobImage(fleet.current);
+    case "alerts":
+      return alertsImage();
+    case "tray": {
+      const printer = fleet.current;
+      const trays = printer?.state.trays ?? [];
+      const tray = trays[role.index] ?? null;
+      return trayKeySvg({ tray, slot: tray?.slot ?? `SLOT ${role.index + 1}`, printing: printer?.state.stage === "printing", frame });
+    }
+    case "control":
+      return controlImage(role.name);
+    case "none":
+      return blankKeySvg();
+  }
+}
+
+function printerView(printer: Printer, index: number) {
+  const { state } = printer;
+  return {
+    player: index + 1,
+    name: printer.config.name,
+    stage: state.stage,
+    step: state.step,
+    percent: state.percent,
+    eta: etaText(printer),
+    selected: fleet.printers.length > 1 && index === fleet.selected,
+    flash: blinkOn && state.needsYou,
+    frame
+  };
+}
+
+function jobImage(printer: Printer | undefined): string {
+  if (!printer) return blankKeySvg();
+  const { state } = printer;
+  return jobKeySvg({ job: state.job, plate: state.plate, image: printer.plate, layer: state.layer, layers: state.layers, stage: state.stage });
+}
+
+const ALERT_WORDS: Record<Alert["kind"], string> = { failed: "GAME OVER", paused: "PAUSED", error: "HMS ERROR", finished: "CLEAR!" };
+const ALERT_TONES: Record<Alert["kind"], string> = { failed: COLORS.red, paused: COLORS.yellow, error: COLORS.red, finished: COLORS.green };
+
+function alertsImage(): string {
+  const alerts = fleet.alerts();
+  const top = alerts[0];
+  return countKeySvg({
+    label: "ALERTS",
+    count: alerts.length,
+    detail: top ? `P${top.printer + 1} ${ALERT_WORDS[top.kind]}` : "ALL CLEAR",
+    tone: top ? ALERT_TONES[top.kind] : COLORS.grey,
+    flash: blinkOn && alerts.some((alert) => alert.kind !== "finished")
+  });
+}
+
+function controlImage(name: ControlName): string {
+  const printer = controls ? fleet.printers[controls.printer] : undefined;
+  const stage = printer?.state.stage ?? "offline";
+  const running = stage === "printing" || stage === "paused" || stage === "preparing";
+  const context = printer ? `P${(controls?.printer ?? 0) + 1} ${printer.config.name}` : "";
+  switch (name) {
+    case "pause":
+      return textKeySvg({ label: stage === "paused" ? "RESUME" : "PAUSE", context, tone: COLORS.yellow, disabled: !running });
+    case "stop":
+      return textKeySvg({ label: "HOLD TO STOP", context, danger: true, disabled: !running });
+    case "light":
+      return textKeySvg({ label: printer?.state.light ? "LIGHT OFF" : "LIGHT ON", context, tone: COLORS.yellow });
+    case "speed":
+      return textKeySvg({ label: SPEED_NAMES[printer?.state.speed ?? 2] ?? "STD", context: "SPEED", tone: COLORS.blue, disabled: stage !== "printing" });
+    case "preheat":
+      return textKeySvg({ label: "PREHEAT PLA", context: "220° / 60°", tone: COLORS.peach, disabled: running });
+    case "cool":
+      return textKeySvg({ label: "COOL DOWN", context: "HEATERS OFF", tone: COLORS.blue, disabled: running });
+    case "back":
+      return textKeySvg({ label: "BACK", context: "HOME", tone: COLORS.accent });
+  }
+}
+
+async function renderDial(dial: DialAction): Promise<void> {
+  const region = dial.coordinates?.column ?? 0;
+  const feedback = dialFeedback.get(region);
+  const live = feedback && feedback.until > Date.now() ? feedback : undefined;
+  const svg = stripRegionSvg(region, stripView(), live);
+  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+  if (lastImage.get(dial.id) === data) return;
+  lastImage.set(dial.id, data);
+  await dial.setFeedback({ "full-canvas": data });
+}
+
+function stripView(): StripView {
+  if (!fleet.printers.length) return { kind: "setup", title: "NO PRINTERS", detail: "Run npm run setup in print-deck" };
+  if (takeover && takeover.until > Date.now()) return takeover.view;
+  takeover = null;
+  if (stripMode === "scoreboard") return { kind: "scoreboard", lanes: fleet.printers.map((printer, index) => laneView(printer, index)) };
+  const printer = fleet.current;
+  if (!printer) return { kind: "scoreboard", lanes: [] };
+  return { kind: "dash", lane: laneView(printer, fleet.selected), gauges: gauges(printer) };
+}
+
+function laneView(printer: Printer, index: number): LaneView {
+  return {
+    player: index + 1, name: printer.config.name, stage: printer.state.stage, step: printer.state.step,
+    percent: printer.state.percent, eta: etaText(printer), selected: fleet.printers.length > 1 && index === fleet.selected
+  };
+}
+
+function gauges(printer: Printer): [GaugeView, GaugeView, GaugeView] {
+  const { state, history } = printer;
+  const serial = printer.config.serial;
+  const heater = (label: string, value: { now: number; target: number }, values: number[], key: string): GaugeView => {
+    const dialled = pending.get(`${serial}:${key}`);
+    return {
+      label,
+      value: state.online ? `${value.now}°` : "--",
+      detail: value.target ? `→ ${value.target}°` : "OFF",
+      history: values,
+      tone: value.target ? COLORS.peach : COLORS.blue,
+      pending: dialled === undefined ? undefined : dialled ? `→${dialled}°` : "→OFF"
+    };
+  };
+  const speed = SPEED_NAMES[state.speed] ?? "STD";
+  const third: GaugeView = state.chamber !== null
+    ? { label: "CHAMBER", value: `${state.chamber}°`, detail: `${speed}${state.light ? " · LIGHT" : ""}`, history: history.chamber, tone: COLORS.green }
+    : { label: "SPEED", value: speed, detail: `FAN ${state.fan}%`, history: [], tone: COLORS.accent };
+  return [heater("NOZZLE", state.nozzle, history.nozzle, "nozzle"), heater("BED", state.bed, history.bed, "bed"), third];
+}
+
+function etaText(printer: Printer): string {
+  const { state } = printer;
+  if (!state.online) return printer.config.host ? "" : "NO IP YET";
+  if (state.stage === "finished" || state.stage === "failed") return state.job;
+  if (printer.finishAt === null) return "";
+  const at = new Date(printer.finishAt);
+  const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  const hours = Math.floor(state.remaining / 60);
+  const minutes = state.remaining % 60;
+  return `${clock} · ${hours ? `${hours}H ` : ""}${minutes}M`;
+}
+
+// ---- Commands and feedback
+
+async function command(index: number, sent: Command, source: { key?: KeyAction; region?: number }, done?: string): Promise<void> {
+  try {
+    await fleet.send(index, sent);
+    if (done) showFeedback(source, "ok", done);
+  } catch (error) {
+    const label = error instanceof CommandRefusedError ? "DEV MODE OFF" : error instanceof PrinterOfflineError ? "OFFLINE" : "FAILED";
+    streamDeck.logger.error(String(error));
+    showFeedback(source, "error", label);
+  }
+}
+
+function showFeedback(source: { key?: KeyAction; region?: number }, kind: "ok" | "error", label: string): void {
+  const until = Date.now() + FEEDBACK_MS;
+  if (source.key) keyFeedback.set(source.key.id, { kind, label, until });
+  if (source.region !== undefined) dialFeedback.set(source.region, { text: label, tone: kind === "ok" ? COLORS.green : COLORS.red, until });
+  renderAll();
+  setTimeout(renderAll, FEEDBACK_MS + 50);
+}
+
+function showTakeover(view: StripView, ms = TAKEOVER_MS): void {
+  takeover = { view, until: Date.now() + ms };
+  renderAll();
+  setTimeout(renderAll, ms + 50);
+}
+
+function enterControls(index: number): void {
+  if (!fleet.printers[index]) return;
+  controls = { printer: index, until: Date.now() + CONTROLS_IDLE_MS };
+  fleet.select(index);
+  renderAll();
+}
+
+function leaveControls(): void {
+  controls = null;
+  renderAll();
+}
+
+/** Dials a heater target; sends it once the dial rests. */
+function dialTarget(region: number, key: "nozzle" | "bed", ticks: number): void {
+  const printer = fleet.current;
+  if (!printer) return;
+  const id = `${printer.config.serial}:${key}`;
+  const max = key === "nozzle" ? 300 : 110;
+  const start = pending.get(id) ?? printer.state[key].target;
+  const next = Math.min(max, Math.max(0, start + ticks * 5));
+  pending.set(id, next);
+  clearTimeout(pendingTimers.get(id));
+  pendingTimers.set(id, setTimeout(() => {
+    pending.delete(id);
+    pendingTimers.delete(id);
+    void command(fleet.selected, key === "nozzle" ? { kind: "nozzle", target: next } : { kind: "bed", target: next }, { region }, next ? `SET ${next}°` : "OFF");
+  }, TARGET_SEND_DELAY_MS));
+  renderAll();
+}
+
+function alertView(alert: Alert): StripView {
+  const printer = fleet.printers[alert.printer];
+  const name = `P${alert.printer + 1} ${printer?.config.name ?? ""}`;
+  const state = printer?.state;
+  const detail = alert.kind === "error" ? state?.errors[0] ?? "" : state?.step || state?.job || "";
+  const title = alert.kind === "finished" ? state?.job ?? "" : alert.kind === "paused" ? state?.step || "PAUSED" : alert.kind === "error" ? `${state?.errors.length ?? 0} HMS ERROR` : "PRINT FAILED";
+  return { kind: "message", heading: `${name} · ${ALERT_WORDS[alert.kind]}`, title, detail, tone: ALERT_TONES[alert.kind] };
+}
+
+// ---- Actions
+
+@action({ UUID: "me.alexcarvalho.printdeck.key" })
+class DeckKey extends SingletonAction {
+  private readonly downAt = new Map<string, number>();
+  private readonly holdTimers = new Map<string, NodeJS.Timeout>();
+  private readonly held = new Set<string>();
+
+  override onWillAppear(event: WillAppearEvent): void {
+    if (!event.action.isKey()) return;
+    keys.add(event.action);
+    lastImage.delete(event.action.id);
+    void renderKey(event.action);
+  }
+
+  override onWillDisappear(event: WillDisappearEvent): void {
+    for (const key of keys) if (key.id === event.action.id) keys.delete(key);
+  }
+
+  override onKeyDown(event: KeyDownEvent): void {
+    const key = event.action;
+    if (!key.isKey()) return;
+    const role = roleOf(key);
+    this.downAt.set(key.id, Date.now());
+    this.held.delete(key.id);
+    if (controls) controls.until = Date.now() + CONTROLS_IDLE_MS;
+    const holdMs = role.kind === "control" && role.name === "stop" ? STOP_HOLD_MS : role.kind === "printer" ? HOLD_MS : 0;
+    if (!holdMs) return;
+    this.holdTimers.set(key.id, setTimeout(() => {
+      this.holdTimers.delete(key.id);
+      this.held.add(key.id);
+      if (role.kind === "printer") enterControls(role.index);
+      else if (controls) void command(controls.printer, { kind: "stop" }, { key }, "STOPPED");
+    }, holdMs));
+  }
+
+  override async onKeyUp(event: KeyUpEvent): Promise<void> {
+    const key = event.action;
+    if (!key.isKey()) return;
+    clearTimeout(this.holdTimers.get(key.id));
+    this.holdTimers.delete(key.id);
+    if (this.held.delete(key.id)) return;
+    const role = roleOf(key);
+    switch (role.kind) {
+      case "printer":
+        if (!fleet.printers[role.index]) return;
+        fleet.select(role.index);
+        fleet.acknowledge(role.index);
+        return;
+      case "job": {
+        const printer = fleet.current;
+        if (!printer?.state.job) return;
+        const { state } = printer;
+        showTakeover({
+          kind: "message", heading: `P${fleet.selected + 1} ${printer.config.name} · PLATE ${state.plate || 1}`,
+          title: state.job, detail: state.layers ? `LAYER ${state.layer} / ${state.layers}` : "", tone: STAGE_COLORS[state.stage]
+        });
+        return;
+      }
+      case "alerts": {
+        const alerts = fleet.alerts();
+        if (!alerts.length) {
+          showTakeover({ kind: "message", heading: "ALERTS", title: "All clear", detail: "", tone: COLORS.green }, 2500);
+          return;
+        }
+        alertCursor = (alertCursor + 1) % alerts.length;
+        const alert = alerts[alertCursor];
+        fleet.select(alert.printer);
+        showTakeover(alertView(alert));
+        if (alert.kind === "finished") fleet.acknowledge(alert.printer);
+        return;
+      }
+      case "tray": {
+        const tray = fleet.current?.state.trays[role.index];
+        if (!tray?.color) return;
+        const left = tray.remain === null ? "AMOUNT UNKNOWN" : `${tray.remain}% LEFT`;
+        showTakeover({ kind: "message", heading: `${tray.slot} · ${tray.material}${tray.active ? " · FEEDING" : ""}`, title: tray.name, detail: left, tone: tray.color }, 4000);
+        return;
+      }
+      case "control":
+        return this.control(role.name, key);
+      case "none":
+        return;
+    }
+  }
+
+  private async control(name: ControlName, key: KeyAction): Promise<void> {
+    if (!controls) return;
+    const index = controls.printer;
+    const state = fleet.printers[index]?.state;
+    if (!state) return;
+    const running = state.stage === "printing" || state.stage === "paused" || state.stage === "preparing";
+    switch (name) {
+      case "pause":
+        if (!running) return showFeedback({ key }, "error", "NOT PRINTING");
+        return command(index, { kind: state.stage === "paused" ? "resume" : "pause" }, { key }, state.stage === "paused" ? "RESUMED" : "PAUSED");
+      case "stop":
+        return showFeedback({ key }, "error", "HOLD 2 SEC");
+      case "light":
+        return command(index, { kind: "light", on: !state.light }, { key });
+      case "speed":
+        if (state.stage !== "printing") return showFeedback({ key }, "error", "NOT PRINTING");
+        return command(index, { kind: "speed", level: (state.speed % 4) + 1 }, { key });
+      case "preheat":
+        if (running) return showFeedback({ key }, "error", "PRINTING");
+        await command(index, { kind: "nozzle", target: 220 }, { key });
+        return command(index, { kind: "bed", target: 60 }, { key }, "HEATING");
+      case "cool":
+        if (running) return showFeedback({ key }, "error", "PRINTING");
+        await command(index, { kind: "nozzle", target: 0 }, { key });
+        return command(index, { kind: "bed", target: 0 }, { key }, "COOLING");
+      case "back":
+        return leaveControls();
+    }
+  }
+}
+
+@action({ UUID: "me.alexcarvalho.printdeck.dial" })
+class DeckDial extends SingletonAction {
+  private readonly holdTimers = new Map<string, NodeJS.Timeout>();
+  private readonly held = new Set<string>();
+
+  override onWillAppear(event: WillAppearEvent): void {
+    if (!event.action.isDial()) return;
+    dials.add(event.action);
+    lastImage.delete(event.action.id);
+    void renderDial(event.action);
+  }
+
+  override onWillDisappear(event: WillDisappearEvent): void {
+    for (const dial of dials) if (dial.id === event.action.id) dials.delete(dial);
+  }
+
+  override onDialRotate(event: DialRotateEvent): void {
+    const region = event.action.coordinates?.column ?? 0;
+    const ticks = event.payload.ticks;
+    takeover = null;
+    switch (region) {
+      case 0: {
+        const count = fleet.printers.length;
+        if (count) fleet.select((((fleet.selected + ticks) % count) + count) % count);
+        return renderAll();
+      }
+      case 1:
+        return dialTarget(region, "nozzle", ticks);
+      case 2:
+        return dialTarget(region, "bed", ticks);
+      case 3: {
+        const printer = fleet.current;
+        if (!printer) return;
+        if (printer.state.stage !== "printing") return showFeedback({ region }, "error", "NOT PRINTING");
+        const level = Math.min(4, Math.max(1, printer.state.speed + Math.sign(ticks)));
+        if (level !== printer.state.speed) void command(fleet.selected, { kind: "speed", level }, { region }, SPEED_NAMES[level]);
+        return;
+      }
+    }
+  }
+
+  override onDialDown(event: DialDownEvent): void {
+    const dial = event.action;
+    this.held.delete(dial.id);
+    if ((dial.coordinates?.column ?? 0) !== 0) return;
+    this.holdTimers.set(dial.id, setTimeout(() => {
+      this.holdTimers.delete(dial.id);
+      this.held.add(dial.id);
+      void this.leaveProfile(dial);
+    }, HOLD_MS));
+  }
+
+  override async onDialUp(event: DialUpEvent): Promise<void> {
+    const dial = event.action;
+    clearTimeout(this.holdTimers.get(dial.id));
+    this.holdTimers.delete(dial.id);
+    if (this.held.delete(dial.id)) return;
+    const region = dial.coordinates?.column ?? 0;
+    const printer = fleet.current;
+    switch (region) {
+      case 0:
+        stripMode = stripMode === "dash" ? "scoreboard" : "dash";
+        takeover = null;
+        return renderAll();
+      case 1:
+      case 2: {
+        if (!printer) return;
+        if (printer.state.stage === "printing") return showFeedback({ region }, "error", "PRINTING");
+        const target: Command = region === 1 ? { kind: "nozzle", target: 0 } : { kind: "bed", target: 0 };
+        return command(fleet.selected, target, { region }, "OFF");
+      }
+      case 3:
+        if (!printer) return;
+        return command(fleet.selected, { kind: "light", on: !printer.state.light }, { region }, printer.state.light ? "LIGHT OFF" : "LIGHT ON");
+    }
+  }
+
+  override onTouchTap(event: TouchTapEvent): void {
+    if (event.payload.hold) return;
+    stripMode = stripMode === "dash" ? "scoreboard" : "dash";
+    takeover = null;
+    renderAll();
+  }
+
+  /** Stream Deck goes back only from a profile the plugin opened; otherwise the dial says how to come in. */
+  private async leaveProfile(dial: DialAction): Promise<void> {
+    await streamDeck.profiles.switchToProfile(dial.device.id);
+    await sleep(PROFILE_SWITCH_GRACE_MS);
+    if ([...dials].some((item) => item.id === dial.id)) showFeedback({ region: 0 }, "error", "NO WAY BACK");
+  }
+}
+
+/** For other profiles: the printer that matters most right now, and a press to open Print Deck+. */
+@action({ UUID: "me.alexcarvalho.printdeck.open" })
+class OpenDeckKey extends SingletonAction {
+  override onWillAppear(event: WillAppearEvent): void {
+    if (!event.action.isKey()) return;
+    openKeys.add(event.action);
+    lastImage.delete(event.action.id);
+    void renderOpenKey(event.action);
+  }
+
+  override onWillDisappear(event: WillDisappearEvent): void {
+    for (const key of openKeys) if (key.id === event.action.id) openKeys.delete(key);
+  }
+
+  override async onKeyDown(event: KeyDownEvent): Promise<void> {
+    if (event.action.device.type !== DeviceType.StreamDeckPlus) return;
+    await streamDeck.profiles.switchToProfile(event.action.device.id, PROFILE);
+  }
+}
+
+const openKeys = new Set<KeyAction>();
+
+async function renderOpenKey(key: KeyAction): Promise<void> {
+  const rank: Record<Stage, number> = { failed: 0, paused: 1, printing: 2, preparing: 3, finished: 4, idle: 5, offline: 6 };
+  const best = fleet.printers
+    .map((printer, index) => ({ printer, index }))
+    .sort((left, right) => rank[left.printer.state.stage] - rank[right.printer.state.stage])[0];
+  const svg = best ? printerKeySvg({ ...printerView(best.printer, best.index), selected: false }) : textKeySvg({ label: "PRINT DECK", context: "SETUP" });
+  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+  if (lastImage.get(key.id) === data) return;
+  lastImage.set(key.id, data);
+  await key.setImage(data);
+}
+
+// ---- Wiring
+
+let renderQueued = false;
+function scheduleRender(): void {
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => {
+    renderQueued = false;
+    renderAll();
+    for (const key of openKeys) void renderOpenKey(key);
+  }, 80);
+}
+
+fleet.subscribe(scheduleRender);
+fleet.onEvent(({ printer, stage }) => {
+  const config = fleet.printers[printer]?.config;
+  const name = `P${printer + 1} ${config?.name ?? ""}`;
+  const job = fleet.printers[printer]?.state.job ?? "";
+  if (stage === "finished") showTakeover({ kind: "clear", title: "STAGE CLEAR", detail: `${name} · ${job}`, tone: COLORS.green }, CLEAR_MS);
+  else if (stage === "failed") showTakeover({ kind: "clear", title: "GAME OVER", detail: `${name} · ${job}`, tone: COLORS.red }, CLEAR_MS);
+  else showTakeover(alertView({ printer, kind: "paused" }), CLEAR_MS);
+});
+
+setInterval(() => {
+  frame++;
+  if (controls && controls.until < Date.now()) controls = null;
+  scheduleRender();
+}, TICK_MS);
+setInterval(() => {
+  const wasOn = blinkOn;
+  blinkOn = !blinkOn && fleet.printers.some((printer) => printer.state.needsYou);
+  if (blinkOn !== wasOn) scheduleRender();
+}, BLINK_MS);
+
+streamDeck.actions.registerAction(new DeckKey());
+streamDeck.actions.registerAction(new DeckDial());
+streamDeck.actions.registerAction(new OpenDeckKey());
+void streamDeck.connect();
+void fleet.start().catch((error) => streamDeck.logger.error(`Couldn't start: ${String(error)}`));

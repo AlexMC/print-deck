@@ -1,0 +1,15 @@
+{
+  "Device": {
+    "Model": "20GBD9901",
+    "UUID": ""
+  },
+  "Name": "Print Deck+",
+  "Pages": {
+    "Current": "ef54ea2d-2268-4a96-a374-cb51c84a586a",
+    "Default": "ed5a6432-1b55-40b4-bfe3-a09629fbd8d3",
+    "Pages": [
+      "ef54ea2d-2268-4a96-a374-cb51c84a586a"
+    ]
+  },
+  "Version": "3.0"
+}

@@ -1,0 +1,5 @@
+node_modules/
+.preview/
+me.alexcarvalho.printdeck.sdPlugin/bin/
+me.alexcarvalho.printdeck.sdPlugin/logs/
+me.alexcarvalho.printdeck.sdPlugin/profiles/

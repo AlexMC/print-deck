@@ -1,0 +1,268 @@
+{
+  "Controllers": [
+    {
+      "Actions": {
+        "0,0": {
+          "ActionID": "BAABBD51-837F-458A-961D-ACAFB32C1CED",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "1,0": {
+          "ActionID": "71370512-5F8B-40A6-9AE5-52B5CB59F14F",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "2,0": {
+          "ActionID": "553F82F0-1517-465A-BDC7-1D1592FEE10F",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "3,0": {
+          "ActionID": "8CCCF068-9F3F-4239-9508-1A4042637BE1",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "0,1": {
+          "ActionID": "54A708A8-3451-4697-8059-C8D52C2C418A",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "1,1": {
+          "ActionID": "024540E2-5AC8-44FA-A086-C7CB82729A82",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "2,1": {
+          "ActionID": "E15ED602-7CC5-40E1-BF5D-D3AE24FD97D8",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        },
+        "3,1": {
+          "ActionID": "296B1F22-91B4-4AD7-A0E6-84176618CE9F",
+          "LinkedTitle": false,
+          "Name": "Print Deck Key",
+          "Plugin": {
+            "Name": "Print Deck Key",
+            "UUID": "me.alexcarvalho.printdeck.key",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.key"
+        }
+      },
+      "Type": "Keypad"
+    },
+    {
+      "Actions": {
+        "0,0": {
+          "ActionID": "725BF110-23ED-477F-BEA2-171CAECB5C20",
+          "Encoder": {
+            "IconVisible": true
+          },
+          "LinkedTitle": false,
+          "Name": "Print Deck Dial",
+          "Plugin": {
+            "Name": "Print Deck Dial",
+            "UUID": "me.alexcarvalho.printdeck.dial",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.dial"
+        },
+        "1,0": {
+          "ActionID": "06D5000D-9100-452D-A8F5-A8CAFABB956B",
+          "Encoder": {
+            "IconVisible": true
+          },
+          "LinkedTitle": false,
+          "Name": "Print Deck Dial",
+          "Plugin": {
+            "Name": "Print Deck Dial",
+            "UUID": "me.alexcarvalho.printdeck.dial",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.dial"
+        },
+        "2,0": {
+          "ActionID": "09703128-D5E5-4B6B-8B52-97DA8B9708FC",
+          "Encoder": {
+            "IconVisible": true
+          },
+          "LinkedTitle": false,
+          "Name": "Print Deck Dial",
+          "Plugin": {
+            "Name": "Print Deck Dial",
+            "UUID": "me.alexcarvalho.printdeck.dial",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.dial"
+        },
+        "3,0": {
+          "ActionID": "6AC0C479-5F79-43E8-95AF-8648B086425A",
+          "Encoder": {
+            "IconVisible": true
+          },
+          "LinkedTitle": false,
+          "Name": "Print Deck Dial",
+          "Plugin": {
+            "Name": "Print Deck Dial",
+            "UUID": "me.alexcarvalho.printdeck.dial",
+            "Version": "0.1.0.0"
+          },
+          "Resources": null,
+          "Settings": {},
+          "State": 0,
+          "States": [
+            {
+              "Title": "",
+              "ShowTitle": false
+            }
+          ],
+          "UUID": "me.alexcarvalho.printdeck.dial"
+        }
+      },
+      "Type": "Encoder"
+    }
+  ],
+  "Icon": "",
+  "Name": ""
+}

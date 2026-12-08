@@ -1,0 +1,83 @@
+# Print Deck
+
+A Stream Deck+ panel for Bambu Lab printers: both printers at a glance, the plate being printed, the AMS spools, nozzle, bed and chamber temperatures with their recent history, and alerts when a print finishes, fails, or needs you. In the same 8-bit Arcade look as [Rex Deck](https://github.com/AlexMC/rex-deck).
+
+Everything runs on your network: no Bambu account, no cloud, no telemetry.
+
+![Print Deck on a Stream Deck+: two printers, the plate, alerts, AMS spools, and the X1C's temperatures](artifacts/preview/home.png)
+
+| Both printers on the screen | Controls for one printer |
+| --- | --- |
+| ![The touch strip showing both printers' progress](artifacts/preview/both.png) | ![Pause, stop, light, speed, preheat, cool down](artifacts/preview/controls.png) |
+
+## Install
+
+Needs macOS, the Stream Deck app 7.1+, a Stream Deck+, Node.js 20+, and `rsvg-convert` only to redraw icons or previews.
+
+```sh
+npm install
+npm run setup            # find your printers and save their access codes
+npm run install-plugin   # build, link into Stream Deck, offer the Print Deck+ profile
+```
+
+`npm run setup` looks for printers on your local network by their MQTT port, and identifies each one by the serial number in its TLS certificate, so it works while Bambu Studio is open. It takes access codes from Bambu Studio when Studio has connected to the printer over LAN; otherwise it asks (the code is on the printer: Settings › Network on the X1, Settings › WLAN on the P1 and A1). The result goes to `~/.config/print-deck/printers.json`, readable only by you. Printers keep their place: the first is P1. Edit the file to rename a printer or swap P1 and P2; the plugin picks up the change by itself, and looks again for any printer it can't reach, for example after the router gives it a new address.
+
+### Reading and controlling
+
+Status works on any printer: progress, stage, time left, layers, job, temperatures, AMS spools, errors.
+
+Pause, stop, temperatures, speed, fans and preheating need **Developer Mode** on the printer, because Bambu's firmware refuses control from other apps otherwise ([Bambu Lab wiki](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode)). Developer Mode needs LAN-only mode, which disconnects the printer from Bambu's cloud: Bambu Handy stops working, and Bambu Studio has to connect over LAN. Without it, a control key shows **DEV MODE OFF** and nothing changes. The light usually works either way.
+
+## Use
+
+```text
+[P1 A1 MINI] [P2 X1C] [PLATE]  [ALERTS]
+[AMS 1]      [AMS 2]  [AMS 3]  [AMS 4]
+screen:  printer · nozzle · bed · chamber or speed
+dials:   printer / view | nozzle °C | bed °C | speed and light
+```
+
+| Control | What it does |
+| --- | --- |
+| P1, P2 | Each printer as an arcade cabinet: the frame lights up clockwise as the print progresses, with the percentage, what it's doing (HEATING BED, LEVELING, PRINTING), and the time it should finish. Finished reads CLEAR!, failed reads GAME OVER, and a printer that needs you blinks. Press to show that printer on the other keys and the screen; hold for its controls. |
+| Plate | The plate being printed: the layer in the marquee, the slicer's picture of the plate, and the job's name. Press for the details on the screen. |
+| Alerts | Counts what waits for you: failed prints, paused ones (filament runout, errors), HMS errors, and finished prints you haven't looked at. Press to go through them; a finished print counts as seen once shown. |
+| AMS 1–4 | The selected printer's spools in their own colour, with material, name, and how much is left when the AMS knows. A spark runs round the one feeding. Press for its details. |
+| Dial 1 | Turn to choose the printer; press or tap the screen to switch between one printer with its temperatures and both printers side by side. Hold to go back to your previous profile. |
+| Dial 2, 3 | Nozzle and bed: the reading, its target, and the last ten minutes. Turn to set a new target, sent once the dial rests; press to switch the heater off (not while printing). |
+| Dial 4 | Chamber temperature on the X1C, speed and fan on the A1 mini. Turn to change the speed while printing (silent, standard, sport, ludicrous); press for the light. |
+
+Holding a printer key opens its controls: pause or resume, stop (hold for two seconds), light, speed, preheat for PLA (220° / 60°), cool down, and back. They close after 30 seconds without a press.
+
+When a print finishes, the screen shows **STAGE CLEAR**; when one fails, **GAME OVER**.
+
+**The plate picture** comes from the job's 3MF. Jobs sent over LAN or from the SD card leave it on the printer, where the deck reads it over the printer's FTPS. Jobs sent through Bambu's cloud don't, so for those the deck looks for a 3MF of the same name in `~/Projects/3dprinting` and `~/Downloads`; without one, the key shows the job's name.
+
+**AMS amounts** show only when the AMS estimates them; on the X1 that needs "Update remaining capacity" on in the AMS settings, and it only works for Bambu spools with RFID tags.
+
+To move between Print Deck+ and your other profiles, put the **Open Print Deck** key on them. It shows the printer that matters most right now and opens Print Deck+; holding dial 1 there takes you back. Stream Deck only goes back from a profile the plugin opened, so entering another way leaves dial 1 saying NO WAY BACK.
+
+## How it talks to the printers
+
+Each printer runs an MQTT broker on port 8883 (TLS, user `bblp`, the access code as password). The deck subscribes to `device/<serial>/report`, asks for a full report on connect, and merges the partial reports the printer sends after that. Commands go to `device/<serial>/request`. Plate pictures come over FTPS on port 990 with the same login.
+
+## Develop
+
+```sh
+npm run check     # typecheck and tests
+npm run preview   # render artifacts/preview/*.svg and .png from a recorded X1C report
+npm run icons     # redraw the plugin icons
+npm run install-plugin
+```
+
+Logs are in `me.alexcarvalho.printdeck.sdPlugin/logs/`. `test/fixtures/x1c-printing.json` is a real X1C report mid-print, with its serial and identifiers removed.
+
+## Credits
+
+The stage names come from [ha-bambulab](https://github.com/greghesp/ha-bambulab) (MIT), the Home Assistant integration that mapped most of Bambu's report format. [bambu-deck](https://github.com/web-workers-com/bambu-deck) by web-workers was a reference for which controls a deck should have. The Arcade look and pixel font come from Rex Deck. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Bambu Lab, X1, A1 and AMS are trademarks of Bambu Lab; this project isn't affiliated with Bambu Lab.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
