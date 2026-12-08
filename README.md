@@ -41,7 +41,7 @@ dials:   printer / view | nozzle °C | bed °C | speed and light
 | --- | --- |
 | P1, P2 | Each printer as an arcade cabinet: the frame and a bar of pixel blocks fill up as the print progresses, with the percentage, what it's doing (HEATING BED, LEVELING, PRINTING), and the time it should finish. Finished reads CLEAR!, failed reads GAME OVER, and a printer that needs you blinks. A printer that's switched off goes dark with a power symbol and OFF, and says when it was last seen. Press to show that printer on the other keys and the screen; hold for its controls. |
 | Plate | The plate being printed: the layer in the marquee, the slicer's picture of the plate, and the job's name. Press to see the printer's camera across all eight keys and the screen; press anything to go back. |
-| Alerts | Counts what waits for you: failed prints, paused ones (filament runout, errors), fatal and serious HMS errors, and finished prints you haven't looked at. Routine HMS messages, such as the X1's first-layer inspection, don't count. Press to go through them; a finished print counts as seen once shown. |
+| Alerts | Counts what waits for you: failed prints, paused ones (filament runout, errors), fatal and serious HMS errors, and finished prints you haven't looked at, then what other decks report through [deck-attention](https://github.com/AlexMC/deck-attention), such as a Rex pane waiting on you. Routine HMS messages, such as the X1's first-layer inspection, don't count. Press to go through them; a finished print counts as seen once shown. Hold to open the one shown: another deck's item opens in that deck's own profile. |
 | AMS 1–4 | The selected printer's spools in their own colour, with material, name, and how much is left when the AMS knows. The one feeding the print says FEEDING, with a thick pulsing frame and its spool turning. While a printer is off, its last-known spools stay, dimmed. Press for its details. |
 | Dial 1 | Turn to choose the printer; press or tap the screen to switch between one printer with its temperatures and both printers side by side. Hold to go back to your previous profile. |
 | Dial 2, 3 | Nozzle and bed: the reading, its target, and the last ten minutes. Turn to set a new target, sent once the dial rests; press to switch the heater off (not while printing). |
@@ -57,7 +57,11 @@ When a print finishes, the screen shows **STAGE CLEAR**; when one fails, **GAME 
 
 **AMS amounts** show only when the AMS estimates them; on the X1 that needs "Update remaining capacity" on in the AMS settings, and it only works for Bambu spools with RFID tags.
 
-To move between Print Deck+ and your other profiles, put the **Open Print Deck** key on them. It shows the printer that matters most right now and opens Print Deck+; holding dial 1 there takes you back. Stream Deck only goes back from a profile the plugin opened, so entering another way leaves dial 1 saying NO WAY BACK.
+To move between Print Deck+ and your other profiles, put the **Open Print Deck** key on them. When anything waits on you, from the printers or from other decks, it shows the count, like the Alerts key; otherwise it shows the printer that matters most. Pressing it opens Print Deck+; holding dial 1 there takes you back. Stream Deck only goes back from a profile the plugin opened, so entering another way leaves dial 1 saying NO WAY BACK.
+
+## Other decks
+
+Print Deck takes part in [deck-attention](https://github.com/AlexMC/deck-attention), a small local bus for what needs you. It publishes its printers' alerts, so other decks such as [Rex Deck](https://github.com/AlexMC/rex-deck) list them too, and opening one there switches your Stream Deck+ to Print Deck+ with that printer selected (holding dial 1 takes you back). Its Alerts key lists the other decks' items after its own.
 
 ## How it talks to the printers
 

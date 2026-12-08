@@ -186,7 +186,8 @@ export type GaugeView = {
 export type StripView =
   | { kind: "dash"; lane: LaneView; gauges: [GaugeView, GaugeView, GaugeView] }
   | { kind: "scoreboard"; lanes: LaneView[] }
-  | { kind: "message"; heading: string; title: string; detail: string; tone: string }
+  /** `action`, when set, says what to do next, bottom right, as Rex Deck's attention view does. */
+  | { kind: "message"; heading: string; title: string; detail: string; tone: string; action?: string }
   | { kind: "clear"; title: string; detail: string; tone: string }
   | { kind: "setup"; title: string; detail: string }
   | { kind: "offline"; name: string; detail: string }
@@ -207,7 +208,10 @@ export function stripRegionSvg(region: number, view: StripView, feedback?: { tex
     case "message":
       content = `${wash(view.tone)}${heading(view.heading, 28, view.tone)}
         <text x="28" y="74" ${MONO} font-size="38" fill="${COLORS.text}">${escapeXml(truncate(view.title, 24))}</text>
-        <text x="772" y="74" ${MONO} font-size="20" fill="${COLORS.subtext}" text-anchor="end">${escapeXml(truncate(view.detail, 26))}</text>`;
+        ${view.action
+          ? `<text x="772" y="54" ${MONO} font-size="18" fill="${COLORS.subtext}" text-anchor="end">${escapeXml(truncate(view.detail, 30))}</text>
+             <text x="772" y="80" ${MONO} font-size="21" fill="${COLORS.text}" text-anchor="end">${escapeXml(view.action)}</text>`
+          : `<text x="772" y="74" ${MONO} font-size="20" fill="${COLORS.subtext}" text-anchor="end">${escapeXml(truncate(view.detail, 26))}</text>`}`;
       break;
     case "clear":
       content = `${wash(view.tone)}${pixelText(view.title, 400, 18, 5, view.tone)}

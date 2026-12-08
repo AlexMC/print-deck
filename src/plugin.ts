@@ -13,6 +13,7 @@ import streamDeck, {
   type WillAppearEvent,
   type WillDisappearEvent
 } from "@elgato/streamdeck";
+import { AttentionBoard, AttentionPublisher, type BoardItem, type Level, openItem } from "deck-attention";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { CameraFeed } from "./bambu/camera.js";
@@ -36,6 +37,9 @@ import {
 } from "./render.js";
 
 const PROFILE = "profiles/Print Deck+";
+const PLUGIN = "me.alexcarvalho.printdeck";
+/** How other plugins open this deck's alerts: a passive deep link, so Stream Deck stays in the background. */
+const OPEN_LINK = `streamdeck://plugins/message/${PLUGIN}/attention/open?ref={ref}&streamdeck=hidden`;
 const HOLD_MS = 650;
 const STOP_HOLD_MS = 2000;
 const TICK_MS = 1000;
@@ -63,6 +67,8 @@ let camera: { printer: number; feed: CameraFeed; until: number } | null = null;
 let stripMode: "dash" | "scoreboard" = "dash";
 let takeover: { view: StripView; until: number } | null = null;
 let alertCursor = -1;
+/** The alert the strip shows now, so holding Alerts opens it. */
+let shownAlert: AlertEntry | null = null;
 let frame = 0;
 let blinkOn = false;
 const dialFeedback = new Map<number, { text: string; tone: string; until: number }>();
@@ -130,7 +136,7 @@ function keyImage(key: KeyAction): string {
     case "job":
       return jobImage(fleet.current);
     case "alerts":
-      return alertsImage();
+      return alertsImage("ALERTS");
     case "tray": {
       const printer = fleet.current;
       const offline = !printer?.state.online;
@@ -173,16 +179,101 @@ function jobImage(printer: Printer | undefined): string {
 const ALERT_WORDS: Record<Alert["kind"], string> = { failed: "GAME OVER", paused: "PAUSED", error: "HMS ERROR", finished: "CLEAR!" };
 const ALERT_TONES: Record<Alert["kind"], string> = { failed: COLORS.red, paused: COLORS.yellow, error: COLORS.red, finished: COLORS.green };
 
-function alertsImage(): string {
-  const alerts = fleet.alerts();
-  const top = alerts[0];
+// ---- Alerts: this deck's printers first, then what other sources publish to deck-attention
+
+type AlertEntry = { kind: "printer"; alert: Alert } | { kind: "remote"; item: BoardItem };
+
+const LEVEL_WORDS: Record<Level, string> = { "needs-you": "NEEDS YOU", failed: "FAILED", done: "DONE", info: "INFO" };
+const LEVEL_TONES: Record<Level, string> = { "needs-you": COLORS.yellow, failed: COLORS.red, done: COLORS.green, info: COLORS.blue };
+
+const board = new AttentionBoard({ exclude: [PLUGIN] });
+const publisher = new AttentionPublisher(PLUGIN, "Print Deck", { handles: { [PLUGIN]: OPEN_LINK } });
+/** When each printer's current alert started, for other decks to order by. */
+const alertSince = new Map<string, string>();
+
+function alertEntries(): AlertEntry[] {
+  return [
+    ...fleet.alerts().map((alert): AlertEntry => ({ kind: "printer", alert })),
+    ...board.items.map((item): AlertEntry => ({ kind: "remote", item }))
+  ];
+}
+
+/** All alerts, this deck's and the bus's: on the Alerts key, and on Open Print Deck when anything waits. */
+function alertsImage(label: string): string {
+  const entries = alertEntries();
+  const top = entries[0];
+  const urgent = (entry: AlertEntry) => entry.kind === "printer" ? entry.alert.kind !== "finished" : entry.item.level === "needs-you" || entry.item.level === "failed";
   return countKeySvg({
-    label: "ALERTS",
-    count: alerts.length,
-    detail: top ? `P${top.printer + 1} ${ALERT_WORDS[top.kind]}` : "ALL CLEAR",
-    tone: top ? ALERT_TONES[top.kind] : COLORS.grey,
-    flash: blinkOn && alerts.some((alert) => alert.kind !== "finished")
+    label,
+    count: entries.length,
+    detail: !top ? "ALL CLEAR" : top.kind === "printer" ? `P${top.alert.printer + 1} ${ALERT_WORDS[top.alert.kind]}` : `${top.item.sourceName} ${LEVEL_WORDS[top.item.level]}`,
+    tone: !top ? COLORS.grey : top.kind === "printer" ? ALERT_TONES[top.alert.kind] : LEVEL_TONES[top.item.level],
+    flash: blinkOn && entries.some(urgent)
   });
+}
+
+function entryView(entry: AlertEntry): StripView {
+  if (entry.kind === "printer") return alertView(entry.alert);
+  const { item } = entry;
+  return {
+    kind: "message", heading: `${item.sourceName} · ${LEVEL_WORDS[item.level]}`, title: item.title, detail: item.detail ?? "", tone: LEVEL_TONES[item.level],
+    // Only items some deck can open get the hint; the rest are just shown.
+    ...(item.openUrl ? { action: "HOLD ALERTS" } : {})
+  };
+}
+
+/** Holding Alerts: a printer here is selected; another source's item is opened by its owner. */
+async function openEntry(entry: AlertEntry, key: KeyAction): Promise<void> {
+  if (entry.kind === "printer") {
+    fleet.select(entry.alert.printer);
+    fleet.acknowledge(entry.alert.printer);
+    return;
+  }
+  try {
+    await openItem(entry.item);
+    showFeedback({ key }, "ok", "OPENED");
+  } catch (error) {
+    streamDeck.logger.error(`Couldn't open ${entry.item.sourceName} item: ${String(error)}`);
+    showFeedback({ key }, "error", "CAN'T OPEN");
+  }
+}
+
+/** This deck's printer alerts, as deck-attention items for other decks. */
+function publishAttention(): void {
+  const alerts = fleet.alerts();
+  const current = new Set<string>();
+  publisher.publish(alerts.flatMap((alert) => {
+    const printer = fleet.printers[alert.printer];
+    if (!printer) return [];
+    const key = `${printer.config.serial}:${alert.kind}`;
+    current.add(key);
+    if (!alertSince.has(key)) alertSince.set(key, new Date().toISOString());
+    const view = alertView(alert);
+    return [{
+      id: printer.config.serial,
+      level: alert.kind === "failed" ? "failed" : alert.kind === "finished" ? "done" : "needs-you",
+      title: `P${alert.printer + 1} ${printer.config.name}`,
+      detail: view.kind === "message" ? [view.title, view.detail].filter(Boolean).join(" · ") : "",
+      since: alertSince.get(key),
+      color: ALERT_TONES[alert.kind],
+      ref: printer.config.serial
+    }];
+  }));
+  for (const key of alertSince.keys()) if (!current.has(key)) alertSince.delete(key);
+}
+
+/** Another deck asked to open one of this deck's alerts: show Print Deck+ with that printer. */
+function openFromElsewhere(serial: string): void {
+  const index = fleet.printers.findIndex((printer) => printer.config.serial === serial);
+  if (index < 0) return;
+  const device = streamDeck.devices.find((item) => item.type === DeviceType.StreamDeckPlus && item.isConnected);
+  if (device) void streamDeck.profiles.switchToProfile(device.id, PROFILE);
+  fleet.select(index);
+  const alert = fleet.alerts().find((item) => item.printer === index);
+  if (alert) {
+    showTakeover(alertView(alert));
+    if (alert.kind === "finished") fleet.acknowledge(index);
+  }
 }
 
 function controlImage(name: ControlName): string {
@@ -397,13 +488,17 @@ class DeckKey extends SingletonAction {
     this.downAt.set(key.id, Date.now());
     this.held.delete(key.id);
     if (controls) controls.until = Date.now() + CONTROLS_IDLE_MS;
-    const holdMs = role.kind === "control" && role.name === "stop" ? STOP_HOLD_MS : role.kind === "printer" ? HOLD_MS : 0;
+    const holdMs = role.kind === "control" && role.name === "stop" ? STOP_HOLD_MS : role.kind === "printer" || role.kind === "alerts" ? HOLD_MS : 0;
     if (!holdMs) return;
     this.holdTimers.set(key.id, setTimeout(() => {
       this.holdTimers.delete(key.id);
       this.held.add(key.id);
       if (role.kind === "printer") enterControls(role.index);
-      else if (controls) void command(controls.printer, { kind: "stop" }, { key }, "STOPPED");
+      else if (role.kind === "alerts") {
+        const showing = takeover !== null && takeover.until > Date.now() ? shownAlert : null;
+        const entry = showing ?? alertEntries()[0];
+        if (entry) void openEntry(entry, key);
+      } else if (controls) void command(controls.printer, { kind: "stop" }, { key }, "STOPPED");
     }, holdMs));
   }
 
@@ -424,16 +519,20 @@ class DeckKey extends SingletonAction {
       case "job":
         return startCamera(fleet.selected, key);
       case "alerts": {
-        const alerts = fleet.alerts();
-        if (!alerts.length) {
+        const entries = alertEntries();
+        if (!entries.length) {
+          shownAlert = null;
           showTakeover({ kind: "message", heading: "ALERTS", title: "All clear", detail: "", tone: COLORS.green }, 2500);
           return;
         }
-        alertCursor = (alertCursor + 1) % alerts.length;
-        const alert = alerts[alertCursor];
-        fleet.select(alert.printer);
-        showTakeover(alertView(alert));
-        if (alert.kind === "finished") fleet.acknowledge(alert.printer);
+        alertCursor = (alertCursor + 1) % entries.length;
+        const entry = entries[alertCursor];
+        shownAlert = entry;
+        showTakeover(entryView(entry));
+        if (entry.kind === "printer") {
+          fleet.select(entry.alert.printer);
+          if (entry.alert.kind === "finished") fleet.acknowledge(entry.alert.printer);
+        }
         return;
       }
       case "tray": {
@@ -603,7 +702,10 @@ async function renderOpenKey(key: KeyAction): Promise<void> {
   const best = fleet.printers
     .map((printer, index) => ({ printer, index }))
     .sort((left, right) => rank[left.printer.state.stage] - rank[right.printer.state.stage])[0];
-  const svg = best ? printerKeySvg({ ...printerView(best.printer, best.index), selected: false }) : textKeySvg({ label: "PRINT DECK", context: "SETUP" });
+  // Anything waiting, here or on the bus, wins; otherwise the printer that matters most.
+  const svg = alertEntries().length
+    ? alertsImage("PRINT DECK")
+    : best ? printerKeySvg({ ...printerView(best.printer, best.index), selected: false }) : textKeySvg({ label: "PRINT DECK", context: "SETUP" });
   const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
   if (lastImage.get(key.id) === data) return;
   lastImage.set(key.id, data);
@@ -623,7 +725,19 @@ function scheduleRender(): void {
   }, 80);
 }
 
-fleet.subscribe(scheduleRender);
+fleet.subscribe(() => {
+  publishAttention();
+  scheduleRender();
+});
+board.subscribe(() => {
+  streamDeck.logger.info(`deck-attention: ${board.items.length} item(s) from other decks`);
+  scheduleRender();
+});
+streamDeck.system.onDidReceiveDeepLink((event) => {
+  const ref = event.url.queryParameters.get("ref");
+  streamDeck.logger.info(`Deep link ${event.url.path} for ${ref ?? "nothing"}`);
+  if (event.url.path === "/attention/open" && ref) openFromElsewhere(ref);
+});
 fleet.onEvent(({ printer, stage }) => {
   const config = fleet.printers[printer]?.config;
   const name = `P${printer + 1} ${config?.name ?? ""}`;
@@ -650,3 +764,4 @@ streamDeck.actions.registerAction(new DeckDial());
 streamDeck.actions.registerAction(new OpenDeckKey());
 void streamDeck.connect();
 void fleet.start().catch((error) => streamDeck.logger.error(`Couldn't start: ${String(error)}`));
+board.start();
