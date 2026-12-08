@@ -6,7 +6,7 @@
   "scripts": {
     "build": "rollup -c",
     "check": "tsc --noEmit && npm run test",
-    "test": "rm -rf .preview && tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --outDir .preview --rootDir src src/bambu/state.ts src/bambu/commands.ts src/bambu/plate.ts src/config.ts src/render.ts && node --test test/*.test.mjs",
+    "test": "rm -rf .preview && tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --outDir .preview --rootDir src src/bambu/state.ts src/bambu/commands.ts src/bambu/plate.ts src/bambu/camera.ts src/config.ts src/render.ts && node --test test/*.test.mjs",
     "preview": "rm -rf .preview && tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --outDir .preview --rootDir src src/bambu/state.ts src/render.ts && node scripts/render-preview.mjs",
     "setup": "rollup -c && node me.alexcarvalho.printdeck.sdPlugin/bin/setup.js",
     "profile": "sh scripts/package-profile.sh",

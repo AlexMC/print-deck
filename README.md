@@ -12,7 +12,7 @@ Everything runs on your network: no Bambu account, no cloud, no telemetry.
 
 ## Install
 
-Needs macOS, the Stream Deck app 7.1+, a Stream Deck+, Node.js 20+, and `rsvg-convert` only to redraw icons or previews.
+Needs macOS, the Stream Deck app 7.1+, a Stream Deck+, Node.js 20+, `ffmpeg` for the camera (`brew install ffmpeg`), and `rsvg-convert` only to redraw icons or previews.
 
 ```sh
 npm install
@@ -39,10 +39,10 @@ dials:   printer / view | nozzle °C | bed °C | speed and light
 
 | Control | What it does |
 | --- | --- |
-| P1, P2 | Each printer as an arcade cabinet: the frame lights up clockwise as the print progresses, with the percentage, what it's doing (HEATING BED, LEVELING, PRINTING), and the time it should finish. Finished reads CLEAR!, failed reads GAME OVER, and a printer that needs you blinks. Press to show that printer on the other keys and the screen; hold for its controls. |
-| Plate | The plate being printed: the layer in the marquee, the slicer's picture of the plate, and the job's name. Press for the details on the screen. |
-| Alerts | Counts what waits for you: failed prints, paused ones (filament runout, errors), HMS errors, and finished prints you haven't looked at. Press to go through them; a finished print counts as seen once shown. |
-| AMS 1–4 | The selected printer's spools in their own colour, with material, name, and how much is left when the AMS knows. A spark runs round the one feeding. Press for its details. |
+| P1, P2 | Each printer as an arcade cabinet: the frame and a bar of pixel blocks fill up as the print progresses, with the percentage, what it's doing (HEATING BED, LEVELING, PRINTING), and the time it should finish. Finished reads CLEAR!, failed reads GAME OVER, and a printer that needs you blinks. A printer that's switched off goes dark with a power symbol and OFF, and says when it was last seen. Press to show that printer on the other keys and the screen; hold for its controls. |
+| Plate | The plate being printed: the layer in the marquee, the slicer's picture of the plate, and the job's name. Press to see the printer's camera across all eight keys and the screen; press anything to go back. |
+| Alerts | Counts what waits for you: failed prints, paused ones (filament runout, errors), fatal and serious HMS errors, and finished prints you haven't looked at. Routine HMS messages, such as the X1's first-layer inspection, don't count. Press to go through them; a finished print counts as seen once shown. |
+| AMS 1–4 | The selected printer's spools in their own colour, with material, name, and how much is left when the AMS knows. The one feeding the print says FEEDING, with a thick pulsing frame and its spool turning. While a printer is off, its last-known spools stay, dimmed. Press for its details. |
 | Dial 1 | Turn to choose the printer; press or tap the screen to switch between one printer with its temperatures and both printers side by side. Hold to go back to your previous profile. |
 | Dial 2, 3 | Nozzle and bed: the reading, its target, and the last ten minutes. Turn to set a new target, sent once the dial rests; press to switch the heater off (not while printing). |
 | Dial 4 | Chamber temperature on the X1C, speed and fan on the A1 mini. Turn to change the speed while printing (silent, standard, sport, ludicrous); press for the light. |
@@ -52,6 +52,8 @@ Holding a printer key opens its controls: pause or resume, stop (hold for two se
 When a print finishes, the screen shows **STAGE CLEAR**; when one fails, **GAME OVER**.
 
 **The plate picture** comes from the job's 3MF. Jobs sent over LAN or from the SD card leave it on the printer, where the deck reads it over the printer's FTPS. Jobs sent through Bambu's cloud don't, so for those the deck looks for a 3MF of the same name in `~/Projects/3dprinting` and `~/Downloads`; without one, the key shows the job's name.
+
+**The camera** needs `ffmpeg`. The X1 streams over RTSPS when "LAN Mode Liveview" is on in its network settings; the P1 and A1 send JPEG frames, which the deck reads the same way (tested against a stand-in printer, not yet on a real A1). The deck cuts each frame into one piece per key and per dial, placed where they sit on the Stream Deck+, at two frames a second. It goes back by itself after five minutes.
 
 **AMS amounts** show only when the AMS estimates them; on the X1 that needs "Update remaining capacity" on in the AMS settings, and it only works for Bambu spools with RFID tags.
 

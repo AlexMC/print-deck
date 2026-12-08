@@ -38,7 +38,7 @@ const home = [
   printerKey(printers[1], true),
   jobKeySvg({ job: x1c.job, plate: x1c.plate, image: plate, layer: x1c.layer, layers: x1c.layers, stage: x1c.stage }),
   countKeySvg({ label: "ALERTS", count: 1, detail: "P1 CLEAR!", tone: "#a6e3a1", flash: false }),
-  ...x1c.trays.slice(0, 4).map((tray, index) => trayKeySvg({ tray, slot: tray.slot, printing: true, frame: index * 5 }))
+  ...x1c.trays.slice(0, 4).map((tray) => trayKeySvg({ tray, slot: tray.slot, feeding: tray.active, offline: false, frame: 0 }))
 ];
 const controls = [
   textKeySvg({ label: "PAUSE", context: "P2 X1C", tone: "#f9e2af" }),
@@ -59,7 +59,18 @@ const views = {
   home: { keys: home, strip: { kind: "dash", lane: lane(printers[1], true), gauges } },
   both: { keys: home, strip: { kind: "scoreboard", lanes: printers.map((printer, index) => lane(printer, index === 1)) } },
   controls: { keys: controls, strip: { kind: "dash", lane: lane(printers[1], true), gauges } },
-  clear: { keys: [printerKeySvg({ ...lane(printers[0], false), stage: "finished", eta: "controller_shelf_support", flash: false, frame: 0 }), ...home.slice(1)], strip: { kind: "clear", title: "STAGE CLEAR", detail: "P1 A1 MINI · controller_shelf_support", tone: "#a6e3a1" } }
+  clear: { keys: [printerKeySvg({ ...lane(printers[0], false), stage: "finished", eta: "controller_shelf_support", flash: false, frame: 0 }), ...home.slice(1)], strip: { kind: "clear", title: "STAGE CLEAR", detail: "P1 A1 MINI · controller_shelf_support", tone: "#a6e3a1" } },
+  // The A1 mini switched off and selected: a dark cabinet, its last spools dimmed, the strip saying it's off.
+  offline: {
+    keys: [
+      printerKeySvg({ ...lane(printers[0], true), stage: "offline", eta: "SEEN 09:42", flash: false, frame: 0 }),
+      printerKey(printers[1], false),
+      jobKeySvg({ job: "", plate: 0, image: null, layer: 0, layers: 0, stage: "offline" }),
+      countKeySvg({ label: "ALERTS", count: 0, detail: "ALL CLEAR", tone: "#7f849c", flash: false }),
+      ...a1.trays.slice(0, 4).map((tray, index) => trayKeySvg({ tray, slot: tray.slot ?? `SLOT ${index + 1}`, feeding: false, offline: true, frame: 0 }))
+    ],
+    strip: { kind: "offline", name: "P1 A1 MINI", detail: "Last seen 09:42; it reconnects when it's back." }
+  }
 };
 
 const out = "artifacts/preview";

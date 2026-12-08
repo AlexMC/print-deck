@@ -1,6 +1,6 @@
 // Key and touch-strip images in Rex Deck's Arcade look: a glowing stepped frame, a marquee bar, pixel words.
 import type { Stage, Tray } from "./bambu/state.js";
-import { PIXEL_FONT_HEIGHT, pixelText, sprite, STATE_GLYPH_SIZE, STATE_GLYPHS, steppedFrame } from "./pixel.js";
+import { PIXEL_FONT_HEIGHT, pixelText, pixelTextCells, sprite, STATE_GLYPH_SIZE, STATE_GLYPHS, steppedFrame } from "./pixel.js";
 
 export const KEY = 144;
 const FRAME = steppedFrame(KEY, 4, 6);
@@ -31,7 +31,7 @@ export const STAGE_COLORS: Record<Stage, string> = {
 
 const STAGE_WORDS: Record<Stage, string> = {
   printing: "PRINTING", preparing: "PREPARING", paused: "PAUSED", finished: "CLEAR!", failed: "GAME OVER",
-  idle: "READY", offline: "OFFLINE"
+  idle: "READY", offline: "OFF"
 };
 
 export type PrinterKeyView = {
@@ -40,29 +40,37 @@ export type PrinterKeyView = {
   stage: Stage;
   step: string;
   percent: number;
-  /** "18:40 · 49M", already formatted. */
+  /** "18:40 · 49M" while printing; "TURN IT ON" or "SEEN 14:20" while off. Already formatted. */
   eta: string;
   selected: boolean;
   /** Second frame of the needs-you blink. */
   flash: boolean;
-  /** Animation tick, for the spark that runs along the progress frame. */
+  /** Animation tick, for the spark at the head of the progress frame. */
   frame: number;
 };
 
-/** A printer's cabinet: P1 or P2 in the marquee, its progress as the frame filling up, a pixel percent and stage. */
+/**
+ * A printer's cabinet: P1 or P2 in the marquee; while it prints, a pixel percent, what it's doing, a progress bar,
+ * and the frame lighting up as far as the print has got. Switched off, it goes dark with a power symbol.
+ */
 export function printerKeySvg(view: PrinterKeyView): string {
   const tone = STAGE_COLORS[view.stage];
   const running = view.stage === "printing" || view.stage === "preparing" || view.stage === "paused";
-  const dim = view.stage === "idle" || view.stage === "offline";
   const filled = view.flash;
   const ink = filled ? COLORS.dark : tone;
-  const marquee = marqueeBar(`P${view.player} ${view.name}`, tone, filled, dim, view.selected);
+  const marquee = marqueeBar(`P${view.player} ${view.name}`, tone, filled, view.stage === "idle" || view.stage === "offline", view.selected);
+  if (view.stage === "offline") {
+    return svgKey(`${darkTile()}${marquee}
+      ${sprite(STATE_GLYPHS.offline, (KEY - STATE_GLYPH_SIZE * 3.4) / 2, 38, 3.4, COLORS.grey)}
+      ${pixelText("OFF", KEY / 2, 86, 3, COLORS.grey)}
+      ${pixelText(fitPixel(view.eta, 13), KEY / 2, 118, 1.6, COLORS.subtext)}`);
+  }
   let body: string;
   if (running) {
     const percent = `${Math.round(view.percent)}%`;
-    const scale = percent.length > 3 ? 4 : 5;
-    body = `${pixelText(percent, KEY / 2, 40, scale, filled ? COLORS.dark : COLORS.text)}
-      ${pixelText(fitPixel(view.step || STAGE_WORDS[view.stage], 11), KEY / 2, 86, view.step.length > 9 ? 1.6 : 2, ink)}
+    body = `${pixelText(percent, KEY / 2, 36, percent.length > 3 ? 4 : 5, filled ? COLORS.dark : COLORS.text)}
+      ${pixelText(fitPixel(view.step || STAGE_WORDS[view.stage], 11), KEY / 2, 80, view.step.length > 9 ? 1.6 : 2, ink)}
+      ${levelBar(22, 100, 100, 8, view.percent, filled ? COLORS.dark : tone)}
       ${monoLine(view.eta, 128, filled ? COLORS.dark : COLORS.subtext)}`;
   } else {
     body = `${sprite(STATE_GLYPHS[view.stage] ?? STATE_GLYPHS.idle, (KEY - STATE_GLYPH_SIZE * 3.4) / 2, 40, 3.4, ink)}
@@ -70,7 +78,7 @@ export function printerKeySvg(view: PrinterKeyView): string {
       ${monoLine(view.eta, 128, filled ? COLORS.dark : COLORS.subtext)}`;
   }
   const progress = running && !filled ? progressFrame(view.percent, tone, view.frame) : "";
-  return svgKey(`${tile(tone, filled, dim)}${progress}${marquee}${body}`);
+  return svgKey(`${tile(tone, filled, view.stage === "idle")}${progress}${marquee}${body}`);
 }
 
 export type JobKeyView = { job: string; plate: number; image: string | null; layer: number; layers: number; stage: Stage };
@@ -98,25 +106,37 @@ export function countKeySvg(view: CountKeyView): string {
     ${view.detail ? pixelText(fitPixel(view.detail, 13), KEY / 2, 104, 1.6, view.flash ? COLORS.dark : COLORS.text) : ""}`);
 }
 
-export type TrayKeyView = { tray: Tray | null; slot: string; printing: boolean; frame: number };
+export type TrayKeyView = {
+  tray: Tray | null;
+  slot: string;
+  /** This spool is feeding the print right now. */
+  feeding: boolean;
+  /** The printer is off: show its last-known spool, dimmed, rather than an empty slot. */
+  offline: boolean;
+  frame: number;
+};
 
 /** One AMS slot: the spool in its own colour, its material, and how much is left when the AMS knows. */
 export function trayKeySvg(view: TrayKeyView): string {
   const tray = view.tray;
   if (!tray || !tray.color) {
+    if (view.offline) return svgKey(`${darkTile()}${marqueeBar(view.slot, COLORS.dim, false, true, false)}${pixelText("--", KEY / 2, 70, 3, COLORS.dim)}`);
     return svgKey(`${tile(COLORS.dim, false, true)}${marqueeBar(view.slot, COLORS.dim, false, true, false)}
-      ${spool(KEY / 2, 70, null)}${pixelText("EMPTY", KEY / 2, 112, 2, COLORS.dim)}`);
+      ${spool(KEY / 2, 70, null, 0)}${pixelText("EMPTY", KEY / 2, 112, 2, COLORS.dim)}`);
   }
   const tone = tray.color;
   const visible = luminance(tone) < 0.08 ? COLORS.subtext : tone;
   const remain = tray.remain === null ? "" : `${tray.remain}%`;
   const material = fitPixel(`${view.slot} ${tray.material}`, 13);
-  const bar = tray.remain === null ? "" : levelBar(28, 114, 88, 6, tray.remain, visible);
-  const active = tray.active && view.printing;
-  return svgKey(`${tile(visible, false, false)}${active ? sparkFrame(visible, view.frame) : ""}${marqueeBar(material, visible, false, false, tray.active)}
-    ${spool(KEY / 2, 66, tone)}
-    ${remain ? `<text x="${KEY - 16}" y="${110}" ${MONO} font-size="15" fill="${COLORS.text}" text-anchor="end">${remain}</text>` : ""}
-    ${bar}${monoLine(tray.name.toUpperCase(), 134, COLORS.subtext, 11)}`);
+  const bar = tray.remain === null ? "" : levelBar(28, 106, 88, 6, tray.remain, visible);
+  const footer = view.feeding
+    ? pixelText("FEEDING", KEY / 2, 120, 1.6, visible)
+    : monoLine(tray.name.toUpperCase(), 130, COLORS.subtext, 11);
+  const body = `${spool(KEY / 2, 62, tone, view.feeding ? view.frame : -1)}
+    ${remain ? `<text x="${KEY - 16}" y="102" ${MONO} font-size="15" fill="${COLORS.text}" text-anchor="end">${remain}</text>` : ""}
+    ${bar}${footer}`;
+  if (view.offline) return svgKey(`${darkTile()}${marqueeBar(material, COLORS.dim, false, true, false)}<g opacity=".45">${body}</g>`);
+  return svgKey(`${view.feeding ? feedingTile(visible, view.frame) : tile(visible, false, false)}${marqueeBar(material, visible, false, false, view.feeding)}${body}`);
 }
 
 export type TextKeyView = { label: string; context?: string; tone?: string; danger?: boolean; disabled?: boolean; feedback?: "ok" | "error" };
@@ -168,7 +188,10 @@ export type StripView =
   | { kind: "scoreboard"; lanes: LaneView[] }
   | { kind: "message"; heading: string; title: string; detail: string; tone: string }
   | { kind: "clear"; title: string; detail: string; tone: string }
-  | { kind: "setup"; title: string; detail: string };
+  | { kind: "setup"; title: string; detail: string }
+  | { kind: "offline"; name: string; detail: string }
+  /** The camera across the strip: one JPEG tile per dial, null until the first frame. */
+  | { kind: "camera"; tiles: Array<string | null>; title: string };
 
 export function stripRegionSvg(region: number, view: StripView, feedback?: { text: string; tone: string }): string {
   let content: string;
@@ -193,12 +216,38 @@ export function stripRegionSvg(region: number, view: StripView, feedback?: { tex
     case "setup":
       content = setupSvg(view.title, view.detail);
       break;
+    case "offline":
+      content = `${sprite(STATE_GLYPHS.offline, 30, 22, 5, COLORS.grey)}
+        ${pixelText(fitPixel(`${view.name} IS OFF`, 26), 110, 24, 3, COLORS.grey, "start")}
+        <text x="110" y="82" ${MONO} font-size="18" fill="${COLORS.subtext}">${escapeXml(view.detail)}</text>`;
+      break;
+    case "camera": {
+      const tile = view.tiles[region];
+      content = tile
+        ? `<image href="${tile}" x="${region * 200}" y="0" width="200" height="100"/>`
+        : pixelText("CONNECTING", region * 200 + 100, 43, 2, COLORS.grey);
+      const title = fitPixel(view.title, 16);
+      if (region === 0) {
+        content += `<rect x="0" y="0" width="${(pixelTextCells(title) * 1.6 + 38).toFixed(1)}" height="22" fill="#000000" fill-opacity=".7"/>
+          <rect x="8" y="6" width="10" height="10" fill="${COLORS.red}"/>${pixelText(title, 26, 5.4, 1.6, COLORS.text, "start")}`;
+      }
+      if (region === 3) {
+        content += `<rect x="676" y="78" width="124" height="22" fill="#000000" fill-opacity=".7"/>${pixelText("PRESS: BACK", 792, 83.4, 1.6, COLORS.text, "end")}`;
+      }
+      break;
+    }
   }
   const overlay = feedback
     ? `<rect x="${region * 200}" y="0" width="200" height="100" fill="${COLORS.dark}" fill-opacity=".92"/>${pixelText(fitPixel(feedback.text, 15), region * 200 + 100, 43, 2, feedback.tone)}`
     : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="${region * 200} 0 200 100">
     <rect width="800" height="100" fill="#000000"/>${content}${overlay}</svg>`;
+}
+
+/** One key's share of the camera picture, edge to edge; a dim CONNECTING until the first frame arrives. */
+export function cameraKeySvg(tile: string | null): string {
+  if (!tile) return svgKey(`${darkTile()}${pixelText("CONNECTING", KEY / 2, 66, 1.6, COLORS.grey)}`);
+  return svgKey(`<image href="${tile}" x="0" y="0" width="${KEY}" height="${KEY}"/>`);
 }
 
 function laneSvg(lane: LaneView, x: number, width: number): string {
@@ -263,6 +312,20 @@ function tile(tone: string, filled: boolean, dim: boolean): string {
     <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="4" stroke-opacity="${dim ? 0.4 : 0.95}"/>`;
 }
 
+/** A switched-off cabinet: no tint, no glow, just a faint outline. */
+function darkTile(): string {
+  return `<path d="${FRAME.path}" fill="#050508"/><path d="${FRAME.path}" fill="none" stroke="${COLORS.dim}" stroke-width="3" stroke-opacity=".6"/>`;
+}
+
+/** The frame of the spool being fed: thick, in the spool's colour, its glow pulsing every second. */
+function feedingTile(tone: string, frame: number): string {
+  const pulse = frame % 2 === 0 ? 0.42 : 0.16;
+  return `<defs><radialGradient id="tint" cx="50%" cy="45%" r="70%"><stop offset="0" stop-color="${tone}" stop-opacity="${pulse}"/><stop offset="1" stop-color="${tone}" stop-opacity="0"/></radialGradient></defs>
+    <path d="${FRAME.path}" fill="${COLORS.dark}"/><path d="${FRAME.path}" fill="url(#tint)"/>
+    <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="16" stroke-opacity="${pulse / 2}"/>
+    <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="7"/>`;
+}
+
 function marqueeBar(text: string, tone: string, filled: boolean, dim: boolean, selected: boolean): string {
   const arrows = selected && !filled
     ? `${pixelText(">", 12, MARQUEE_TEXT_Y, MARQUEE_SCALE, COLORS.dark, "start")}${pixelText("<", 132, MARQUEE_TEXT_Y, MARQUEE_SCALE, COLORS.dark, "end")}`
@@ -271,30 +334,29 @@ function marqueeBar(text: string, tone: string, filled: boolean, dim: boolean, s
     ${pixelText(fitPixel(text, selected ? 11 : 13), KEY / 2, MARQUEE_TEXT_Y, MARQUEE_SCALE, filled ? tone : COLORS.dark)}${arrows}`;
 }
 
-/** Progress as the frame lighting up clockwise from the top left, with a spark at its head. */
+/** Progress as a thick frame lighting up clockwise from the top left, over a dark track, with a spark at its head. */
 function progressFrame(percent: number, tone: string, frame: number): string {
   const lit = (Math.min(100, Math.max(0, percent)) / 100) * FRAME.length;
   const sparkOn = frame % 2 === 0;
-  return `<path d="${FRAME.path}" fill="none" stroke="${COLORS.dark}" stroke-width="5"/>
-    <path d="${FRAME.path}" fill="none" stroke="${COLORS.dim}" stroke-width="4" stroke-opacity=".6"/>
-    <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="5" stroke-dasharray="${lit.toFixed(1)} ${FRAME.length.toFixed(1)}"/>
-    ${sparkOn && lit > 4 ? `<path d="${FRAME.path}" fill="none" stroke="#ffffff" stroke-width="5" stroke-dasharray="4 ${FRAME.length.toFixed(1)}" stroke-dashoffset="${(-(lit - 4)).toFixed(1)}"/>` : ""}`;
+  return `<path d="${FRAME.path}" fill="none" stroke="#000000" stroke-width="9"/>
+    <path d="${FRAME.path}" fill="none" stroke="${COLORS.dim}" stroke-width="5" stroke-opacity=".5"/>
+    <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="8" stroke-dasharray="${lit.toFixed(1)} ${FRAME.length.toFixed(1)}"/>
+    ${sparkOn && lit > 6 ? `<path d="${FRAME.path}" fill="none" stroke="#ffffff" stroke-width="8" stroke-dasharray="6 ${FRAME.length.toFixed(1)}" stroke-dashoffset="${(-(lit - 6)).toFixed(1)}"/>` : ""}`;
 }
 
-/** A spark running around the frame of the spool being fed. */
-function sparkFrame(tone: string, frame: number): string {
-  const position = ((frame % 20) / 20) * FRAME.length;
-  return `<path d="${FRAME.path}" fill="none" stroke="#ffffff" stroke-width="4" stroke-opacity=".9" stroke-dasharray="14 ${FRAME.length.toFixed(1)}" stroke-dashoffset="${(-position).toFixed(1)}"/>
-    <path d="${FRAME.path}" fill="none" stroke="${tone}" stroke-width="10" stroke-opacity=".18"/>`;
-}
-
-/** A filament spool seen from the side: the colour wound round a dark hub. */
-function spool(cx: number, cy: number, color: string | null): string {
+/**
+ * A filament spool seen from the side: the colour wound round a dark hub with three spokes.
+ * `turn` ≥ 0 turns the spokes a step per tick, for the spool being fed; -1 keeps it still.
+ */
+function spool(cx: number, cy: number, color: string | null, turn: number): string {
   if (!color) return `<circle cx="${cx}" cy="${cy}" r="27" fill="none" stroke="${COLORS.dim}" stroke-width="4" stroke-dasharray="6 6"/>`;
   const ring = luminance(color) < 0.08 ? COLORS.subtext : "none";
+  const angle = turn >= 0 ? (turn * 40) % 360 : 0;
+  const spokes = [0, 120, 240].map((offset) =>
+    `<rect x="${cx - 2.5}" y="${cy - 26}" width="5" height="15" fill="${ring === "none" ? COLORS.dark : COLORS.subtext}" transform="rotate(${angle + offset} ${cx} ${cy})"/>`
+  ).join("");
   return `<circle cx="${cx}" cy="${cy}" r="29" fill="${color}" stroke="${ring}" stroke-width="2"/>
-    <circle cx="${cx}" cy="${cy}" r="29" fill="none" stroke="#000000" stroke-opacity=".25" stroke-width="2" stroke-dasharray="2 4"/>
-    <circle cx="${cx}" cy="${cy}" r="10" fill="${COLORS.dark}" stroke="${COLORS.subtext}" stroke-width="2"/>`;
+    ${spokes}<circle cx="${cx}" cy="${cy}" r="10" fill="${COLORS.dark}" stroke="${COLORS.subtext}" stroke-width="2"/>`;
 }
 
 /** A bar of pixel blocks, lit in proportion to `percent`. */

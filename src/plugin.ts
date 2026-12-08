@@ -15,19 +15,20 @@ import streamDeck, {
 } from "@elgato/streamdeck";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { CameraFeed } from "./bambu/camera.js";
 import type { Command } from "./bambu/commands.js";
 import { CommandRefusedError, PrinterOfflineError } from "./bambu/connection.js";
 import type { Stage } from "./bambu/state.js";
 import { type Alert, Fleet, type Printer } from "./fleet.js";
 import {
   blankKeySvg,
+  cameraKeySvg,
   COLORS,
   countKeySvg,
   type GaugeView,
   jobKeySvg,
   type LaneView,
   printerKeySvg,
-  STAGE_COLORS,
   stripRegionSvg,
   type StripView,
   textKeySvg,
@@ -43,6 +44,8 @@ const TAKEOVER_MS = 6000;
 const CLEAR_MS = 10_000;
 const FEEDBACK_MS = 1600;
 const CONTROLS_IDLE_MS = 30_000;
+/** The camera goes back to the dashboard by itself after this long. */
+const CAMERA_MS = 5 * 60_000;
 const TARGET_SEND_DELAY_MS = 900;
 const PROFILE_SWITCH_GRACE_MS = 1500;
 const SPEED_NAMES = ["", "SILENT", "STD", "SPORT", "LUDICROUS"];
@@ -55,6 +58,8 @@ const fleet = new Fleet({
 // ---- Deck state shared by the keys and dials
 
 let controls: { printer: number; until: number } | null = null;
+/** The live picture spread over the keys and the strip; any press ends it. */
+let camera: { printer: number; feed: CameraFeed; until: number } | null = null;
 let stripMode: "dash" | "scoreboard" = "dash";
 let takeover: { view: StripView; until: number } | null = null;
 let alertCursor = -1;
@@ -112,6 +117,10 @@ async function renderKey(key: KeyAction): Promise<void> {
 function keyImage(key: KeyAction): string {
   const feedback = keyFeedback.get(key.id);
   if (feedback && feedback.until > Date.now()) return textKeySvg({ label: feedback.label, feedback: feedback.kind });
+  if (camera) {
+    const at = key.coordinates;
+    return cameraKeySvg(at ? camera.feed.keys[at.row * 4 + at.column] ?? null : null);
+  }
   const role = roleOf(key);
   switch (role.kind) {
     case "printer": {
@@ -124,9 +133,14 @@ function keyImage(key: KeyAction): string {
       return alertsImage();
     case "tray": {
       const printer = fleet.current;
-      const trays = printer?.state.trays ?? [];
+      const offline = !printer?.state.online;
+      // A printer that's off keeps showing the spools it last reported, dimmed.
+      const trays = (offline ? printer?.trays : printer?.state.trays) ?? [];
       const tray = trays[role.index] ?? null;
-      return trayKeySvg({ tray, slot: tray?.slot ?? `SLOT ${role.index + 1}`, printing: printer?.state.stage === "printing", frame });
+      return trayKeySvg({
+        tray, slot: tray?.slot ?? `SLOT ${role.index + 1}`, offline, frame,
+        feeding: Boolean(tray?.active) && printer?.state.stage === "printing"
+      });
     }
     case "control":
       return controlImage(role.name);
@@ -207,11 +221,22 @@ async function renderDial(dial: DialAction): Promise<void> {
 
 function stripView(): StripView {
   if (!fleet.printers.length) return { kind: "setup", title: "NO PRINTERS", detail: "Run npm run setup in print-deck" };
+  if (camera) {
+    const printer = fleet.printers[camera.printer];
+    const progress = printer?.state.stage === "printing" ? ` ${Math.round(printer.state.percent)}%` : "";
+    return { kind: "camera", tiles: camera.feed.dials, title: `P${camera.printer + 1} ${printer?.config.name ?? ""}${progress}` };
+  }
   if (takeover && takeover.until > Date.now()) return takeover.view;
   takeover = null;
   if (stripMode === "scoreboard") return { kind: "scoreboard", lanes: fleet.printers.map((printer, index) => laneView(printer, index)) };
   const printer = fleet.current;
   if (!printer) return { kind: "scoreboard", lanes: [] };
+  if (!printer.state.online) {
+    return {
+      kind: "offline", name: `P${fleet.selected + 1} ${printer.config.name}`,
+      detail: printer.seenAt ? `Last seen ${clock(printer.seenAt)}; it reconnects when it's back.` : "Switch it on: the deck finds it by itself."
+    };
+  }
   return { kind: "dash", lane: laneView(printer, fleet.selected), gauges: gauges(printer) };
 }
 
@@ -245,14 +270,39 @@ function gauges(printer: Printer): [GaugeView, GaugeView, GaugeView] {
 
 function etaText(printer: Printer): string {
   const { state } = printer;
-  if (!state.online) return printer.config.host ? "" : "NO IP YET";
+  if (!state.online) return printer.seenAt ? `SEEN ${clock(printer.seenAt)}` : "TURN IT ON";
   if (state.stage === "finished" || state.stage === "failed") return state.job;
   if (printer.finishAt === null) return "";
-  const at = new Date(printer.finishAt);
-  const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   const hours = Math.floor(state.remaining / 60);
   const minutes = state.remaining % 60;
-  return `${clock} · ${hours ? `${hours}H ` : ""}${minutes}M`;
+  return `${clock(printer.finishAt)} · ${hours ? `${hours}H ` : ""}${minutes}M`;
+}
+
+function clock(time: number): string {
+  const at = new Date(time);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+function startCamera(index: number, key: KeyAction): void {
+  const printer = fleet.printers[index];
+  if (!printer?.state.online) return showFeedback({ key }, "error", "PRINTER OFF");
+  camera?.feed.stop();
+  const feed = new CameraFeed(printer.config, printer.state.camera, scheduleRender, (reason) => {
+    if (camera?.feed !== feed) return;
+    camera = null;
+    streamDeck.logger.error(`${printer.config.name} camera: ${reason}`);
+    showFeedback({ key }, "error", reason);
+  });
+  camera = { printer: index, feed, until: Date.now() + CAMERA_MS };
+  feed.start();
+  renderAll();
+}
+
+function stopCamera(): void {
+  if (!camera) return;
+  camera.feed.stop();
+  camera = null;
+  renderAll();
 }
 
 // ---- Commands and feedback
@@ -342,7 +392,7 @@ class DeckKey extends SingletonAction {
 
   override onKeyDown(event: KeyDownEvent): void {
     const key = event.action;
-    if (!key.isKey()) return;
+    if (!key.isKey() || camera) return;
     const role = roleOf(key);
     this.downAt.set(key.id, Date.now());
     this.held.delete(key.id);
@@ -360,6 +410,7 @@ class DeckKey extends SingletonAction {
   override async onKeyUp(event: KeyUpEvent): Promise<void> {
     const key = event.action;
     if (!key.isKey()) return;
+    if (camera) return stopCamera();
     clearTimeout(this.holdTimers.get(key.id));
     this.holdTimers.delete(key.id);
     if (this.held.delete(key.id)) return;
@@ -370,16 +421,8 @@ class DeckKey extends SingletonAction {
         fleet.select(role.index);
         fleet.acknowledge(role.index);
         return;
-      case "job": {
-        const printer = fleet.current;
-        if (!printer?.state.job) return;
-        const { state } = printer;
-        showTakeover({
-          kind: "message", heading: `P${fleet.selected + 1} ${printer.config.name} · PLATE ${state.plate || 1}`,
-          title: state.job, detail: state.layers ? `LAYER ${state.layer} / ${state.layers}` : "", tone: STAGE_COLORS[state.stage]
-        });
-        return;
-      }
+      case "job":
+        return startCamera(fleet.selected, key);
       case "alerts": {
         const alerts = fleet.alerts();
         if (!alerts.length) {
@@ -455,6 +498,7 @@ class DeckDial extends SingletonAction {
   }
 
   override onDialRotate(event: DialRotateEvent): void {
+    if (camera) return stopCamera();
     const region = event.action.coordinates?.column ?? 0;
     const ticks = event.payload.ticks;
     takeover = null;
@@ -482,7 +526,7 @@ class DeckDial extends SingletonAction {
   override onDialDown(event: DialDownEvent): void {
     const dial = event.action;
     this.held.delete(dial.id);
-    if ((dial.coordinates?.column ?? 0) !== 0) return;
+    if (camera || (dial.coordinates?.column ?? 0) !== 0) return;
     this.holdTimers.set(dial.id, setTimeout(() => {
       this.holdTimers.delete(dial.id);
       this.held.add(dial.id);
@@ -495,6 +539,7 @@ class DeckDial extends SingletonAction {
     clearTimeout(this.holdTimers.get(dial.id));
     this.holdTimers.delete(dial.id);
     if (this.held.delete(dial.id)) return;
+    if (camera) return stopCamera();
     const region = dial.coordinates?.column ?? 0;
     const printer = fleet.current;
     switch (region) {
@@ -516,6 +561,7 @@ class DeckDial extends SingletonAction {
   }
 
   override onTouchTap(event: TouchTapEvent): void {
+    if (camera) return stopCamera();
     if (event.payload.hold) return;
     stripMode = stripMode === "dash" ? "scoreboard" : "dash";
     takeover = null;
@@ -590,6 +636,7 @@ fleet.onEvent(({ printer, stage }) => {
 setInterval(() => {
   frame++;
   if (controls && controls.until < Date.now()) controls = null;
+  if (camera && (camera.until < Date.now() || !fleet.printers[camera.printer]?.state.online)) stopCamera();
   scheduleRender();
 }, TICK_MS);
 setInterval(() => {

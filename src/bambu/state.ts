@@ -53,9 +53,13 @@ export type PrinterState = {
   trays: Tray[];
   /** Relative humidity in the first AMS unit, in percent; null when the AMS doesn't report it (AMS lite). */
   humidity: number | null;
-  /** HMS error codes, as shown in Bambu's wiki: 0300-0100-0001-0004. */
+  /** Fatal and serious HMS messages, as Bambu's wiki writes them: 0300-0100-0001-0004. These need you. */
   errors: string[];
+  /** Common and info HMS messages, such as 0C00-0300-0003-000B, "inspecting the first layer": not problems. */
+  notices: string[];
   printError: number;
+  /** How the camera streams: RTSPS (X1 with LAN live view on), JPEG frames (P1, A1), or off. */
+  camera: "rtsp" | "jpeg" | "off";
 };
 
 export type RawReport = Record<string, unknown>;
@@ -72,7 +76,7 @@ export function mergeReport(into: RawReport, report: RawReport): RawReport {
 export const OFFLINE: PrinterState = {
   online: false, stage: "offline", step: "", needsYou: false, percent: 0, remaining: 0, layer: 0, layers: 0,
   job: "", plate: 0, source: "", nozzle: { now: 0, target: 0 }, bed: { now: 0, target: 0 }, chamber: null,
-  speed: 2, light: null, fan: 0, trays: [], humidity: null, errors: [], printError: 0
+  speed: 2, light: null, fan: 0, trays: [], humidity: null, errors: [], notices: [], printError: 0, camera: "off"
 };
 
 // From ha-bambulab's CURRENT_STAGE_IDS (MIT), shortened for the deck's pixel font.
@@ -92,7 +96,8 @@ export function parseState(raw: RawReport): PrinterState {
   const stage = stageOf(String(print.gcode_state ?? ""));
   const stepId = num(print.stg_cur, -1);
   const step = stage === "printing" || stage === "paused" || stage === "preparing" ? STEPS[stepId] ?? "" : "";
-  const errors = errorCodes(print.hms);
+  const hms = hmsMessages(print.hms);
+  const errors = hms.filter((message) => message.severity === 1 || message.severity === 2).map((message) => message.code);
   const printError = num(print.print_error, 0);
   return {
     online: true,
@@ -115,8 +120,17 @@ export function parseState(raw: RawReport): PrinterState {
     trays: traysOf(print),
     humidity: humidityOf(print),
     errors,
-    printError
+    notices: hms.filter((message) => message.severity !== 1 && message.severity !== 2).map((message) => message.code),
+    printError,
+    camera: cameraOf(print)
   };
+}
+
+/** X1 printers report their RTSPS address, or "disable" when LAN live view is off; P1 and A1 report none. */
+function cameraOf(print: Record<string, unknown>): PrinterState["camera"] {
+  const url = path(print, "ipcam", "rtsp_url");
+  if (url === undefined) return "jpeg";
+  return typeof url === "string" && url.startsWith("rtsp") ? "rtsp" : "off";
 }
 
 function stageOf(state: string): Stage {
@@ -212,13 +226,18 @@ function humidityOf(print: Record<string, unknown>): number | null {
   return percent >= 0 && percent <= 100 ? Math.round(percent) : null;
 }
 
-function errorCodes(hms: unknown): string[] {
+/**
+ * HMS messages with their severity, the top half of `code`: 1 fatal, 2 serious, 3 common, 4 info
+ * (ha-bambulab's HMS_SEVERITY_LEVELS). The printer reports routine steps at "common", such as its
+ * first-layer inspection, so only fatal and serious ones are errors.
+ */
+function hmsMessages(hms: unknown): Array<{ code: string; severity: number }> {
   if (!Array.isArray(hms)) return [];
   return hms.filter(isObject).map((entry) => {
     const attr = num(entry.attr, 0) >>> 0;
     const code = num(entry.code, 0) >>> 0;
     const hex = (value: number) => value.toString(16).toUpperCase().padStart(4, "0");
-    return [hex(attr >>> 16), hex(attr & 0xffff), hex(code >>> 16), hex(code & 0xffff)].join("-");
+    return { code: [hex(attr >>> 16), hex(attr & 0xffff), hex(code >>> 16), hex(code & 0xffff)].join("-"), severity: code >>> 16 };
   });
 }
 

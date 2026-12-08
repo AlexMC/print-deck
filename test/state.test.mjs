@@ -9,7 +9,8 @@ import { payload } from "../.preview/bambu/commands.js";
 import { candidateNames, pngFrom3mf } from "../.preview/bambu/plate.js";
 import { mergeReport, parseState } from "../.preview/bambu/state.js";
 import { modelName, parsePrinters, studioAccessCodes } from "../.preview/config.js";
-import { jobKeySvg, printerKeySvg, stripRegionSvg, trayKeySvg } from "../.preview/render.js";
+import { pixelText } from "../.preview/pixel.js";
+import { cameraKeySvg, jobKeySvg, printerKeySvg, stripRegionSvg, trayKeySvg } from "../.preview/render.js";
 
 const x1c = JSON.parse(readFileSync(new URL("./fixtures/x1c-printing.json", import.meta.url), "utf8"));
 
@@ -26,6 +27,7 @@ test("an X1C report mid-print reads as the printer showed it", () => {
   assert.deepEqual(state.nozzle, { now: 245, target: 245 });
   assert.deepEqual(state.bed, { now: 70, target: 70 });
   assert.equal(state.chamber, 41, "newer X1C firmware reports the chamber under device.ctc");
+  assert.equal(state.camera, "rtsp", "LAN live view is on: the X1C reports its RTSPS address");
   assert.equal(state.speed, 2);
   assert.equal(state.light, true);
   assert.equal(state.humidity, 47);
@@ -49,6 +51,18 @@ test("partial reports update only what they carry, as P1 and A1 printers send th
   assert.equal(state.step, "RUNOUT");
   assert.deepEqual(state.errors, ["0700-0300-0001-0001"]);
   assert.equal(state.needsYou, true);
+});
+
+test("routine HMS messages, like the X1C inspecting the first layer, don't need you", () => {
+  // Seen on the X1C mid-print: attr 0x0C000300, code 0x0003000B, severity 3 ("common").
+  const inspecting = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x0c000300, code: 0x0003000b }] } }));
+  assert.equal(inspecting.stage, "printing");
+  assert.deepEqual(inspecting.errors, []);
+  assert.deepEqual(inspecting.notices, ["0C00-0300-0003-000B"]);
+  assert.equal(inspecting.needsYou, false);
+  const serious = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x05000200, code: 0x00020002 }, { attr: 0x0c000300, code: 0x0004000a }] } }));
+  assert.deepEqual([serious.errors, serious.notices], [["0500-0200-0002-0002"], ["0C00-0300-0004-000A"]]);
+  assert.equal(serious.needsYou, true, "a serious one still does");
 });
 
 test("older firmware fields and packed temperatures both read", () => {
@@ -111,15 +125,30 @@ test("keys and strip draw the Arcade look from printer state", () => {
   assert.match(blink, /<path d="M10 4[^"]+" fill="#f9e2af"\/>/, "a printer that needs you blinks its key in yellow");
   assert.doesNotMatch(blink, /stroke-dasharray/, "no progress frame over the blink");
   assert.doesNotMatch(printerKeySvg({ ...base, stage: "idle" }), /stroke-dasharray/);
+  assert.equal(half.match(/<rect x="[\d.]+" y="100" width="[\d.]+" height="8" fill="#89b4fa" fill-opacity="1"/g)?.length, 6, "half the progress bar's eleven blocks are lit, rounded up");
 
-  const tray = trayKeySvg({ tray: { slot: "A2", color: "#c12e1f", material: "PLA", name: "PLA Basic", remain: 80, active: false }, slot: "A2", printing: true, frame: 0 });
-  assert.match(tray, /<circle cx="72" cy="66" r="29" fill="#c12e1f"/);
+  const off = printerKeySvg({ ...base, stage: "offline", eta: "TURN IT ON" });
+  assert.match(off, /fill="#050508"/, "a printer that's off is a dark cabinet, not a tinted one");
+  assert.doesNotMatch(off, /radialGradient|stroke-dasharray|\?/, "no glow, no progress, no question mark");
+  assert.ok(off.includes(pixelText("OFF", 72, 86, 3, "#7f849c")) && off.includes(pixelText("TURN IT ON", 72, 118, 1.6, "#a6adc8")));
+
+  const tray = trayKeySvg({ tray: { slot: "A2", color: "#c12e1f", material: "PLA", name: "PLA Basic", remain: 80, active: false }, slot: "A2", feeding: false, offline: false, frame: 0 });
+  assert.match(tray, /<circle cx="72" cy="62" r="29" fill="#c12e1f"/);
   assert.match(tray, />80%<\/text>/);
   assert.match(tray, />PLA BASIC<\/text>/);
-  const black = trayKeySvg({ tray: { slot: "A1", color: "#000000", material: "PETG", name: "PETG HF", remain: null, active: true }, slot: "A1", printing: true, frame: 3 });
-  assert.match(black, /r="29" fill="#000000" stroke="#a6adc8"/, "a black spool gets an outline on the black key");
-  assert.doesNotMatch(black, /%<\/text>/, "no percentage when the AMS doesn't know");
-  assert.match(black, /stroke="#ffffff"[^>]*stroke-dasharray="14 /, "the spool being fed has a spark running round it");
+  const feeding = (frame) => trayKeySvg({ tray: { slot: "A1", color: "#000000", material: "PETG", name: "PETG HF", remain: null, active: true }, slot: "A1", feeding: true, offline: false, frame });
+  assert.match(feeding(0), /r="29" fill="#000000" stroke="#a6adc8"/, "a black spool gets an outline on the black key");
+  assert.doesNotMatch(feeding(0), /%<\/text>/, "no percentage when the AMS doesn't know");
+  assert.ok(feeding(0).includes(pixelText("FEEDING", 72, 120, 1.6, "#a6adc8")), "the spool being fed says so");
+  assert.match(feeding(0), /stroke="#a6adc8" stroke-width="7"/, "with a thick frame");
+  assert.notEqual(feeding(0).match(/rotate\([^)]+\)/)?.[0], feeding(1).match(/rotate\([^)]+\)/)?.[0], "its spokes turn");
+  assert.match(feeding(0), /stroke-width="16" stroke-opacity="0.21"/);
+  assert.match(feeding(1), /stroke-width="16" stroke-opacity="0.08"/, "and its glow pulses");
+  const kept = trayKeySvg({ tray: { slot: "A2", color: "#c12e1f", material: "PLA", name: "PLA Basic", remain: 80, active: false }, slot: "A2", feeding: false, offline: true, frame: 0 });
+  assert.match(kept, /<g opacity=".45">.*fill="#c12e1f"/s, "a printer that's off keeps its last spools, dimmed");
+  const unknownSlot = trayKeySvg({ tray: null, slot: "SLOT 1", feeding: false, offline: true, frame: 0 });
+  assert.ok(!unknownSlot.includes(pixelText("EMPTY", 72, 112, 2, "#585b70")), "an unknown slot isn't called empty");
+  assert.ok(trayKeySvg({ tray: null, slot: "SLOT 1", feeding: false, offline: false, frame: 0 }).includes(pixelText("EMPTY", 72, 112, 2, "#585b70")));
 
   const job = jobKeySvg({ job: "hex_spool", plate: 1, image: "data:image/png;base64,AAAA", layer: 17, layers: 204, stage: "printing" });
   assert.match(job, /<image href="data:image\/png;base64,AAAA"/);
@@ -134,5 +163,14 @@ test("keys and strip draw the Arcade look from printer state", () => {
   assert.match(regions[0], />→70°<\/text>/, "a target being dialled shows instead of the reading");
   const feedback = stripRegionSvg(3, { kind: "scoreboard", lanes: [lane] }, { text: "DEV MODE OFF", tone: "#f38ba8" });
   assert.match(feedback, /<rect x="600" y="0" width="200" height="100" fill="#0b0b12"/);
-  for (const svg of [half, tray, job, ...regions]) assert.doesNotMatch(svg, /<style|<filter|foreignObject|<script/);
+  const offline = stripRegionSvg(1, { kind: "offline", name: "P1 A1 MINI", detail: "Switch it on: the deck finds it by itself." });
+  assert.ok(offline.includes(pixelText("P1 A1 MINI IS OFF", 110, 24, 3, "#7f849c", "start")));
+  assert.match(offline, />Switch it on: the deck finds it by itself.<\/text>/);
+  const live = (region) => stripRegionSvg(region, { kind: "camera", tiles: ["data:image/jpeg;base64,A", null, "data:image/jpeg;base64,C", "data:image/jpeg;base64,D"], title: "P2 X1C 67%" });
+  assert.match(live(0), /<image href="data:image\/jpeg;base64,A" x="0" y="0" width="200" height="100"\/>/);
+  assert.ok(live(0).includes(pixelText("P2 X1C 67%", 26, 5.4, 1.6, "#cdd6f4", "start")), "the strip says whose camera it is");
+  assert.ok(live(1).includes(pixelText("CONNECTING", 300, 43, 2, "#7f849c")), "a tile without a frame yet says so");
+  assert.match(live(2), /<image href="data:image\/jpeg;base64,C" x="400"/);
+  assert.match(cameraKeySvg("data:image/jpeg;base64,K"), /<image href="data:image\/jpeg;base64,K" x="0" y="0" width="144" height="144"\/>/);
+  for (const svg of [half, off, tray, feeding(0), job, offline, live(0), ...regions]) assert.doesNotMatch(svg, /<style|<filter|foreignObject|<script/);
 });

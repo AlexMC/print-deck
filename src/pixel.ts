@@ -81,7 +81,8 @@ export const STATE_GLYPHS: Record<string, readonly string[]> = {
   finished: ["           ", "          #", "         ##", "        ## ", "#      ##  ", "##    ##   ", " ##  ##    ", "  ####     ", "   ##      ", "           ", "           "],
   failed: ["##       ##", " ##     ## ", "  ##   ##  ", "   ## ##   ", "    ###    ", "    ###    ", "   ## ##   ", "  ##   ##  ", " ##     ## ", "##       ##", "           "],
   idle: ["           ", "           ", "           ", "           ", "           ", " ######### ", "           ", "           ", "           ", "           ", "           "],
-  offline: ["   #####   ", "  ##   ##  ", "  ##   ##  ", "       ##  ", "      ##   ", "     ##    ", "     ##    ", "           ", "     ##    ", "     ##    ", "           "],
+  // A power symbol: the printer is switched off or off the network, not broken.
+  offline: ["     #     ", "  #  #  #  ", " #   #   # ", "#    #    #", "#    #    #", "#         #", "#         #", " #       # ", "  #     #  ", "   #####   ", "           "],
   // A nozzle over a first layer, for a printer warming up.
   preparing: ["  #######  ", "  #######  ", "   #####   ", "    ###    ", "     #     ", "           ", "           ", "           ", "###########", "###########", "           "]
 };

@@ -7,7 +7,7 @@ import type { Command } from "./bambu/commands.js";
 import { PrinterConnection } from "./bambu/connection.js";
 import { discoverPrinters } from "./bambu/discover.js";
 import { plateImage } from "./bambu/plate.js";
-import { OFFLINE, type PrinterState, type Stage } from "./bambu/state.js";
+import { OFFLINE, type PrinterState, type Stage, type Tray } from "./bambu/state.js";
 import { configPath, loadPrinters, type PrinterConfig, savePrinters } from "./config.js";
 import { isObject } from "./guards.js";
 
@@ -29,6 +29,10 @@ export type Printer = {
   history: { nozzle: number[]; bed: number[]; chamber: number[] };
   /** The plate's picture as a data URI, once found. */
   plate: string | null;
+  /** When the printer last reported, this session; null if it hasn't. */
+  seenAt: number | null;
+  /** The AMS spools from its last report, kept while it's off. */
+  trays: Tray[];
 };
 
 export type AlertKind = "failed" | "paused" | "error" | "finished";
@@ -130,7 +134,7 @@ export class Fleet {
       return connection;
     });
     this.printers = configs.map((config) => ({
-      config, state: OFFLINE, finishAt: null, history: { nozzle: [], bed: [], chamber: [] }, plate: null
+      config, state: OFFLINE, finishAt: null, history: { nozzle: [], bed: [], chamber: [] }, plate: null, seenAt: null, trays: []
     }));
     this.selected = Math.min(this.selected, Math.max(0, configs.length - 1));
     this.log.info(`Printers: ${configs.map((config) => `${config.name} (${config.host || "no IP yet"})`).join(", ") || "none configured"}`);
@@ -170,6 +174,10 @@ export class Fleet {
     const previous = printer.state;
     const state = connection.state;
     printer.state = state;
+    if (state.online) {
+      printer.seenAt = Date.now();
+      printer.trays = state.trays;
+    }
     if (!this.chosen && state.online && !this.printers[this.selected]?.state.online) this.selected = index;
     const running = state.stage === "printing" || state.stage === "preparing" || state.stage === "paused";
     if (!running) printer.finishAt = null;
