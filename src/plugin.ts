@@ -84,6 +84,8 @@ let takeover: { view: StripView; until: number } | null = null;
 let alertCursor = -1;
 /** The alert the strip shows now, so holding Alerts opens it. */
 let shownAlert: AlertEntry | null = null;
+/** The STAGE CLEAR on the strip now, and when it will have been seen. */
+let clearing: { printer: number; timer: NodeJS.Timeout } | null = null;
 let frame = 0;
 let blinkOn = false;
 const dialFeedback = new Map<number, { text: string; tone: string; until: number }>();
@@ -520,6 +522,33 @@ function showTakeover(view: StripView, ms = TAKEOVER_MS): void {
   setTimeout(renderAll, ms + 50);
 }
 
+/**
+ * A finished print waits for you until you've seen its STAGE CLEAR, as a finished Rex pane waits until you look at
+ * it: shown to its end while Print Deck+'s strip is in view (on the deck, or in Pocket Deck) and not under the
+ * camera, it counts as seen. One that finished out of sight plays its STAGE CLEAR when the strip is back.
+ */
+function showClear(printer: number): void {
+  const name = `P${printer + 1} ${fleet.printers[printer]?.config.name ?? ""}`;
+  const job = fleet.printers[printer]?.state.job ?? "";
+  showTakeover({ kind: "clear", title: "STAGE CLEAR", detail: `${name} · ${job}`, tone: COLORS.green }, CLEAR_MS);
+  if (clearing) clearTimeout(clearing.timer);
+  clearing = {
+    printer,
+    timer: setTimeout(() => {
+      clearing = null;
+      if (dials.size && !camera) fleet.acknowledge(printer);
+      else clearUnseen();
+    }, CLEAR_MS)
+  };
+}
+
+/** The strip is in view: a finished print nobody has seen yet (it finished out of sight, or before this started) plays its STAGE CLEAR. */
+function clearUnseen(): void {
+  if (clearing || !dials.size || camera) return;
+  const unseen = fleet.alerts().find((alert) => alert.kind === "finished");
+  if (unseen) showClear(unseen.printer);
+}
+
 function enterControls(index: number): void {
   if (!fleet.printers[index]) return;
   controls = { printer: index, until: Date.now() + CONTROLS_IDLE_MS };
@@ -689,6 +718,7 @@ class DeckDial extends SingletonAction {
     void renderDial(event.action);
     // One action serves all four dials; each says what it does where it sits.
     void event.action.setTriggerDescription(DIAL_TRIGGERS[event.action.coordinates?.column ?? 0]);
+    clearUnseen();
   }
 
   override onWillDisappear(event: WillDisappearEvent): void {
@@ -826,6 +856,7 @@ function scheduleRender(): void {
 
 fleet.subscribe(() => {
   publishAttention();
+  clearUnseen();
   scheduleRender();
 });
 board.subscribe(() => {
@@ -841,7 +872,7 @@ fleet.onEvent(({ printer, stage }) => {
   const config = fleet.printers[printer]?.config;
   const name = `P${printer + 1} ${config?.name ?? ""}`;
   const job = fleet.printers[printer]?.state.job ?? "";
-  if (stage === "finished") showTakeover({ kind: "clear", title: "STAGE CLEAR", detail: `${name} · ${job}`, tone: COLORS.green }, CLEAR_MS);
+  if (stage === "finished") showClear(printer);
   else if (stage === "failed") showTakeover({ kind: "clear", title: "GAME OVER", detail: `${name} · ${job}`, tone: COLORS.red }, CLEAR_MS);
   else showTakeover(alertView({ printer, kind: "paused" }), CLEAR_MS);
 });

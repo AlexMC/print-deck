@@ -70,6 +70,18 @@ export class Fleet {
     // Watch the folder: saving the file replaces it, which a watch on the file itself would lose.
     await mkdir(dirname(configPath), { recursive: true });
     watch(dirname(configPath), () => void this.reload());
+    // The other copy of this plugin (the Stream Deck app's, or Pocket Deck's) marks jobs seen too.
+    await mkdir(dirname(seenPath), { recursive: true });
+    watch(dirname(seenPath), () => void this.reloadSeen());
+  }
+
+  /** Jobs the other copy has seen are seen here too: its marks join these rather than replace them. */
+  private async reloadSeen(): Promise<void> {
+    const theirs = await loadSeen();
+    const merged = { ...this.seen, ...theirs };
+    if (JSON.stringify(merged) === JSON.stringify(this.seen)) return;
+    this.seen = merged;
+    this.emit();
   }
 
   /** Drops every printer connection; the printers read as off until resume(). */
