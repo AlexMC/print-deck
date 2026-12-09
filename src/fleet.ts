@@ -55,6 +55,8 @@ export class Fleet {
   private discovering: Promise<void> | undefined;
   private lastDiscovery = 0;
   private configText = "";
+  /** Paused, the fleet holds no printer connections and looks for no printers; it starts paused, until resume(). */
+  private paused = true;
 
   constructor(private readonly log: Log) {}
 
@@ -68,6 +70,23 @@ export class Fleet {
     // Watch the folder: saving the file replaces it, which a watch on the file itself would lose.
     await mkdir(dirname(configPath), { recursive: true });
     watch(dirname(configPath), () => void this.reload());
+  }
+
+  /** Drops every printer connection; the printers read as off until resume(). */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.connections.forEach((connection, index) => {
+      connection.stop();
+      this.update(index);
+    });
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    for (const connection of this.connections) connection.start();
+    if (this.connections.some((connection) => !connection.config.host)) void this.rediscover();
   }
 
   subscribe(listener: () => void): () => void {
@@ -138,14 +157,14 @@ export class Fleet {
     }));
     this.selected = Math.min(this.selected, Math.max(0, configs.length - 1));
     this.log.info(`Printers: ${configs.map((config) => `${config.name} (${config.host || "no IP yet"})`).join(", ") || "none configured"}`);
-    for (const connection of this.connections) connection.start();
+    if (!this.paused) for (const connection of this.connections) connection.start();
     if (configs.some((config) => !config.host)) void this.rediscover();
     this.emit();
   }
 
   /** Finds printers without an IP, or whose IP stopped answering, by the serial in their TLS certificate. */
   private rediscover(): Promise<void> {
-    if (this.discovering || Date.now() - this.lastDiscovery < DISCOVERY_COOLDOWN_MS) return this.discovering ?? Promise.resolve();
+    if (this.paused || this.discovering || Date.now() - this.lastDiscovery < DISCOVERY_COOLDOWN_MS) return this.discovering ?? Promise.resolve();
     this.lastDiscovery = Date.now();
     this.discovering = (async () => {
       const found = await discoverPrinters();

@@ -57,11 +57,13 @@ When a print finishes, the screen shows **STAGE CLEAR**; when one fails, **GAME 
 
 **AMS amounts** show only when the AMS estimates them; on the X1 that needs "Update remaining capacity" on in the AMS settings, and it only works for Bambu spools with RFID tags.
 
-To move between Print Deck+ and your other profiles, put the **Open Print Deck** key on them. When anything waits on you, from the printers or from other decks, it shows the count, like the Alerts key; otherwise it shows the printer that matters most. Pressing it opens Print Deck+; holding dial 1 there takes you back. Stream Deck only goes back from a profile the plugin opened, so entering another way leaves dial 1 saying NO WAY BACK.
+To move between Print Deck+ and your other profiles, put the **Open Print Deck** key on them. When a printer waits on you, it shows the count, like the Alerts key; otherwise it shows the printer that matters most. Other decks' items don't count there (their own keys show them), so one item never lights up two keys. Pressing it opens Print Deck+; holding dial 1 there takes you back. Stream Deck only goes back from a profile the plugin opened, so entering another way leaves dial 1 saying NO WAY BACK.
 
 ## Other decks
 
 Print Deck takes part in [deck-attention](https://github.com/AlexMC/deck-attention), a small local bus for what needs you. It publishes its printers' alerts, so other decks such as [Rex Deck](https://github.com/AlexMC/rex-deck) list them too, and opening one there switches your Stream Deck+ to Print Deck+ with that printer selected (holding dial 1 takes you back). Its Alerts key lists the other decks' items after its own.
+
+Print Deck also runs in Pocket Deck, a floating Stream Deck+ window for when the hardware isn't connected. While no Stream Deck+ is connected, the copy Stream Deck runs lets go of the printers (MQTT, camera, plate pictures) and stops publishing on the bus, so Pocket Deck's copy can take over; it connects again when one does. Pocket Deck also serves remote panels on other Macs; its copy then runs alongside Stream Deck's, leaves the bus to it, and opens other decks' items in their Pocket Deck copies.
 
 ## How it talks to the printers
 

@@ -14,6 +14,8 @@ import streamDeck, {
   type WillDisappearEvent
 } from "@elgato/streamdeck";
 import { AttentionBoard, AttentionPublisher, type BoardItem, type Level, openItem } from "deck-attention";
+// The SDK sends a property-inspector message only while its inspector shows; Pocket Deck's glances need the raw command.
+import { connection } from "../node_modules/@elgato/streamdeck/dist/plugin/connection.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { CameraFeed } from "./bambu/camera.js";
@@ -21,25 +23,31 @@ import type { Command } from "./bambu/commands.js";
 import { CommandRefusedError, PrinterOfflineError } from "./bambu/connection.js";
 import type { Stage } from "./bambu/state.js";
 import { type Alert, Fleet, type Printer } from "./fleet.js";
+import type { DialGlance, Glance, Tone } from "./glance.js";
 import {
-  blankKeySvg,
-  cameraKeySvg,
   COLORS,
-  countKeySvg,
   type GaugeView,
-  jobKeySvg,
+  type JobKeyView,
+  keyGlance,
+  keySvg,
+  type KeyView,
   type LaneView,
-  printerKeySvg,
+  type PrinterKeyView,
+  stripGlance,
   stripRegionSvg,
   type StripView,
-  textKeySvg,
-  trayKeySvg
+  type TextKeyView
 } from "./render.js";
 
 const PROFILE = "profiles/Print Deck+";
 const PLUGIN = "me.alexcarvalho.printdeck";
+const STREAM_DECK_LINKS = "streamdeck://plugins/message";
+/** Pocket Deck sets its own deep-link prefix when it runs this plugin. */
+const POCKET_LINKS = process.env.POCKET_DECK_LINKS;
 /** How other plugins open this deck's alerts: a passive deep link, so Stream Deck stays in the background. */
-const OPEN_LINK = `streamdeck://plugins/message/${PLUGIN}/attention/open?ref={ref}&streamdeck=hidden`;
+const OPEN_LINK = `${POCKET_LINKS || STREAM_DECK_LINKS}/${PLUGIN}/attention/open?ref={ref}&streamdeck=hidden`;
+/** Pocket Deck sets 0 when it runs this copy alongside Stream Deck's, which publishes. */
+const PUBLISH = process.env.POCKET_DECK_PUBLISH !== "0";
 const HOLD_MS = 650;
 const STOP_HOLD_MS = 2000;
 const TICK_MS = 1000;
@@ -53,6 +61,13 @@ const CAMERA_MS = 5 * 60_000;
 const TARGET_SEND_DELAY_MS = 900;
 const PROFILE_SWITCH_GRACE_MS = 1500;
 const SPEED_NAMES = ["", "SILENT", "STD", "SPORT", "LUDICROUS"];
+/** What each dial does, by position, for Stream Deck's and Pocket Deck's hints. */
+const DIAL_TRIGGERS: Array<{ rotate: string; push: string; touch: string }> = [
+  { rotate: "Printer", push: "One or both; hold: go back", touch: "One printer or both" },
+  { rotate: "Nozzle °C", push: "Heater off", touch: "One printer or both" },
+  { rotate: "Bed °C", push: "Heater off", touch: "One printer or both" },
+  { rotate: "Speed", push: "Light", touch: "One printer or both" }
+];
 
 const fleet = new Fleet({
   info: (message) => streamDeck.logger.info(message),
@@ -77,6 +92,8 @@ const keyFeedback = new Map<string, { kind: "ok" | "error"; label: string; until
 const pending = new Map<string, number>();
 const pendingTimers = new Map<string, NodeJS.Timeout>();
 const lastImage = new Map<string, string>();
+/** The glance last sent to Pocket Deck for each action, as JSON. */
+const lastGlance = new Map<string, string>();
 
 const keys = new Set<KeyAction>();
 const dials = new Set<DialAction>();
@@ -113,49 +130,68 @@ function renderAll(): void {
 }
 
 async function renderKey(key: KeyAction): Promise<void> {
-  const svg = keyImage(key);
-  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-  if (lastImage.get(key.id) === data) return;
-  lastImage.set(key.id, data);
-  await key.setImage(data);
+  await drawKey(key, keyView(key));
 }
 
-function keyImage(key: KeyAction): string {
+/** Stream Deck redraws a key on every setImage, so unchanged images aren't sent again. */
+async function drawKey(key: KeyAction, view: KeyView): Promise<void> {
+  const data = `data:image/svg+xml;base64,${Buffer.from(keySvg(view)).toString("base64")}`;
+  if (lastImage.get(key.id) !== data) {
+    lastImage.set(key.id, data);
+    await key.setImage(data);
+  }
+  await publishGlance(key, () => keyGlance(view));
+}
+
+/**
+ * Under Pocket Deck, tells it what a key or dial means, after drawing it, whenever that changed. Never under the
+ * Stream Deck app, which would hand the message to a property inspector.
+ */
+async function publishGlance(action: KeyAction | DialAction, glance: () => Glance | DialGlance | null): Promise<void> {
+  if (!POCKET_LINKS) return;
+  const value = glance();
+  const json = JSON.stringify(value);
+  if (lastGlance.get(action.id) === json) return;
+  lastGlance.set(action.id, json);
+  await connection.send({ event: "sendToPropertyInspector", context: action.id, payload: { pocketDeck: { glance: value } } });
+}
+
+function keyView(key: KeyAction): KeyView {
   const feedback = keyFeedback.get(key.id);
-  if (feedback && feedback.until > Date.now()) return textKeySvg({ label: feedback.label, feedback: feedback.kind });
+  if (feedback && feedback.until > Date.now()) return { kind: "text", view: { label: feedback.label, feedback: feedback.kind } };
   if (camera) {
     const at = key.coordinates;
-    return cameraKeySvg(at ? camera.feed.keys[at.row * 4 + at.column] ?? null : null);
+    return { kind: "camera", tile: at ? camera.feed.keys[at.row * 4 + at.column] ?? null : null };
   }
   const role = roleOf(key);
   switch (role.kind) {
     case "printer": {
       const printer = fleet.printers[role.index];
-      return printer ? printerKeySvg(printerView(printer, role.index)) : blankKeySvg();
+      return printer ? { kind: "printer", view: printerView(printer, role.index) } : { kind: "blank" };
     }
     case "job":
-      return jobImage(fleet.current);
+      return fleet.current ? { kind: "job", view: jobView(fleet.current) } : { kind: "blank" };
     case "alerts":
-      return alertsImage("ALERTS");
+      return alertsView("ALERTS");
     case "tray": {
       const printer = fleet.current;
       const offline = !printer?.state.online;
       // A printer that's off keeps showing the spools it last reported, dimmed.
       const trays = (offline ? printer?.trays : printer?.state.trays) ?? [];
       const tray = trays[role.index] ?? null;
-      return trayKeySvg({
-        tray, slot: tray?.slot ?? `SLOT ${role.index + 1}`, offline, frame,
-        feeding: Boolean(tray?.active) && printer?.state.stage === "printing"
-      });
+      return {
+        kind: "tray",
+        view: { tray, slot: tray?.slot ?? `SLOT ${role.index + 1}`, offline, frame, feeding: Boolean(tray?.active) && printer?.state.stage === "printing" }
+      };
     }
     case "control":
-      return controlImage(role.name);
+      return { kind: "text", view: controlView(role.name) };
     case "none":
-      return blankKeySvg();
+      return { kind: "blank" };
   }
 }
 
-function printerView(printer: Printer, index: number) {
+function printerView(printer: Printer, index: number): PrinterKeyView {
   const { state } = printer;
   return {
     player: index + 1,
@@ -166,14 +202,24 @@ function printerView(printer: Printer, index: number) {
     eta: etaText(printer),
     selected: fleet.printers.length > 1 && index === fleet.selected,
     flash: blinkOn && state.needsYou,
-    frame
+    needsYou: state.needsYou,
+    frame,
+    image: printer.plate,
+    filament: activeFilament(printer)
   };
 }
 
-function jobImage(printer: Printer | undefined): string {
-  if (!printer) return blankKeySvg();
+function jobView(printer: Printer): JobKeyView {
   const { state } = printer;
-  return jobKeySvg({ job: state.job, plate: state.plate, image: printer.plate, layer: state.layer, layers: state.layers, stage: state.stage });
+  return {
+    job: state.job, plate: state.plate, image: printer.plate, layer: state.layer, layers: state.layers, stage: state.stage,
+    filament: activeFilament(printer)
+  };
+}
+
+/** The colour of the spool feeding the printer, when the AMS says which. */
+function activeFilament(printer: Printer): string | null {
+  return printer.state.trays.find((tray) => tray.active)?.color ?? null;
 }
 
 const ALERT_WORDS: Record<Alert["kind"], string> = { failed: "GAME OVER", paused: "PAUSED", error: "HMS ERROR", finished: "CLEAR!" };
@@ -187,7 +233,9 @@ const LEVEL_WORDS: Record<Level, string> = { "needs-you": "NEEDS YOU", failed: "
 const LEVEL_TONES: Record<Level, string> = { "needs-you": COLORS.yellow, failed: COLORS.red, done: COLORS.green, info: COLORS.blue };
 
 const board = new AttentionBoard({ exclude: [PLUGIN] });
-const publisher = new AttentionPublisher(PLUGIN, "Print Deck", { handles: { [PLUGIN]: OPEN_LINK } });
+/** Only while a Stream Deck+ is connected: otherwise Pocket Deck runs its own copy, which owns the source file. */
+let publisher: AttentionPublisher | undefined;
+let plusConnected = false;
 /** When each printer's current alert started, for other decks to order by. */
 const alertSince = new Map<string, string>();
 
@@ -198,19 +246,31 @@ function alertEntries(): AlertEntry[] {
   ];
 }
 
-/** All alerts, this deck's and the bus's: on the Alerts key, and on Open Print Deck when anything waits. */
-function alertsImage(label: string): string {
-  const entries = alertEntries();
+/**
+ * A count of alerts: on the Alerts key, all of them, this deck's and other decks'; on Open Print Deck, only the
+ * printers', so one item never lights up two decks' keys on the same profile.
+ */
+function alertsView(label: string, entries: AlertEntry[] = alertEntries()): KeyView {
   const top = entries[0];
   const urgent = (entry: AlertEntry) => entry.kind === "printer" ? entry.alert.kind !== "finished" : entry.item.level === "needs-you" || entry.item.level === "failed";
-  return countKeySvg({
-    label,
-    count: entries.length,
-    detail: !top ? "ALL CLEAR" : top.kind === "printer" ? `P${top.alert.printer + 1} ${ALERT_WORDS[top.alert.kind]}` : `${top.item.sourceName} ${LEVEL_WORDS[top.item.level]}`,
-    tone: !top ? COLORS.grey : top.kind === "printer" ? ALERT_TONES[top.alert.kind] : LEVEL_TONES[top.item.level],
-    flash: blinkOn && entries.some(urgent)
-  });
+  const levels = new Set(entries.map((entry) => entry.kind === "printer" ? ALERT_LEVELS[entry.alert.kind] : LEVEL_GLANCES[entry.item.level]));
+  return {
+    kind: "count",
+    view: {
+      label,
+      count: entries.length,
+      detail: !top ? "ALL CLEAR" : top.kind === "printer" ? `P${top.alert.printer + 1} ${ALERT_WORDS[top.alert.kind]}` : `${top.item.sourceName} ${LEVEL_WORDS[top.item.level]}`,
+      tone: !top ? COLORS.grey : top.kind === "printer" ? ALERT_TONES[top.alert.kind] : LEVEL_TONES[top.item.level],
+      flash: blinkOn && entries.some(urgent),
+      level: GLANCE_URGENCY.find((level) => levels.has(level)) ?? "idle"
+    }
+  };
 }
+
+/** What alerts mean to Pocket Deck's skins, most urgent first. */
+const GLANCE_URGENCY: Tone[] = ["blocked", "error", "done", "info"];
+const ALERT_LEVELS: Record<Alert["kind"], Tone> = { failed: "error", paused: "blocked", error: "error", finished: "done" };
+const LEVEL_GLANCES: Record<Level, Tone> = { "needs-you": "blocked", failed: "error", done: "done", info: "info" };
 
 function entryView(entry: AlertEntry): StripView {
   if (entry.kind === "printer") return alertView(entry.alert);
@@ -230,7 +290,7 @@ async function openEntry(entry: AlertEntry, key: KeyAction): Promise<void> {
     return;
   }
   try {
-    await openItem(entry.item);
+    await openBoardItem(entry.item);
     showFeedback({ key }, "ok", "OPENED");
   } catch (error) {
     streamDeck.logger.error(`Couldn't open ${entry.item.sourceName} item: ${String(error)}`);
@@ -238,11 +298,18 @@ async function openEntry(entry: AlertEntry, key: KeyAction): Promise<void> {
   }
 }
 
+/** Under Pocket Deck, another deck's Stream Deck link opens that deck's Pocket Deck copy instead. */
+function openBoardItem(item: BoardItem): Promise<void> {
+  const prefix = `${STREAM_DECK_LINKS}/`;
+  if (!POCKET_LINKS || !item.openUrl?.startsWith(prefix)) return openItem(item);
+  return openItem({ ...item, openUrl: `${POCKET_LINKS}/${item.openUrl.slice(prefix.length)}` });
+}
+
 /** This deck's printer alerts, as deck-attention items for other decks. */
 function publishAttention(): void {
   const alerts = fleet.alerts();
   const current = new Set<string>();
-  publisher.publish(alerts.flatMap((alert) => {
+  publisher?.publish(alerts.flatMap((alert) => {
     const printer = fleet.printers[alert.printer];
     if (!printer) return [];
     const key = `${printer.config.serial}:${alert.kind}`;
@@ -262,6 +329,31 @@ function publishAttention(): void {
   for (const key of alertSince.keys()) if (!current.has(key)) alertSince.delete(key);
 }
 
+/**
+ * The printers and the bus are this copy's only while a Stream Deck+ is connected. Without one, Pocket Deck runs its
+ * own copy of the plugin, so this one lets go of the printers (MQTT, camera, plate downloads) and the bus.
+ */
+function followStreamDeckPlus(): void {
+  const connected = streamDeck.devices.find((item) => item.type === DeviceType.StreamDeckPlus && item.isConnected) !== undefined;
+  if (connected === plusConnected) return;
+  plusConnected = connected;
+  if (connected) {
+    streamDeck.logger.info("Stream Deck+ connected: connecting to the printers");
+    if (PUBLISH) {
+      publisher = new AttentionPublisher(PLUGIN, "Print Deck", { handles: { [PLUGIN]: OPEN_LINK } });
+      publishAttention();
+    }
+    fleet.resume();
+  } else {
+    streamDeck.logger.info("No Stream Deck+ connected: leaving the printers and the bus to Pocket Deck");
+    // A closed publisher can't reopen; the next connect makes a new one.
+    publisher?.close();
+    publisher = undefined;
+    stopCamera();
+    fleet.pause();
+  }
+}
+
 /** Another deck asked to open one of this deck's alerts: show Print Deck+ with that printer. */
 function openFromElsewhere(serial: string): void {
   const index = fleet.printers.findIndex((printer) => printer.config.serial === serial);
@@ -276,26 +368,28 @@ function openFromElsewhere(serial: string): void {
   }
 }
 
-function controlImage(name: ControlName): string {
+function controlView(name: ControlName): TextKeyView {
   const printer = controls ? fleet.printers[controls.printer] : undefined;
   const stage = printer?.state.stage ?? "offline";
   const running = stage === "printing" || stage === "paused" || stage === "preparing";
   const context = printer ? `P${(controls?.printer ?? 0) + 1} ${printer.config.name}` : "";
   switch (name) {
     case "pause":
-      return textKeySvg({ label: stage === "paused" ? "RESUME" : "PAUSE", context, tone: COLORS.yellow, disabled: !running });
+      return stage === "paused"
+        ? { label: "RESUME", context, tone: COLORS.yellow, glyph: "▶" }
+        : { label: "PAUSE", context, tone: COLORS.yellow, disabled: !running, glyph: "‖" };
     case "stop":
-      return textKeySvg({ label: "HOLD TO STOP", context, danger: true, disabled: !running });
+      return { label: "HOLD TO STOP", context, danger: true, disabled: !running, glyph: "■" };
     case "light":
-      return textKeySvg({ label: printer?.state.light ? "LIGHT OFF" : "LIGHT ON", context, tone: COLORS.yellow });
+      return { label: printer?.state.light ? "LIGHT OFF" : "LIGHT ON", context, tone: COLORS.yellow, glyph: "☀" };
     case "speed":
-      return textKeySvg({ label: SPEED_NAMES[printer?.state.speed ?? 2] ?? "STD", context: "SPEED", tone: COLORS.blue, disabled: stage !== "printing" });
+      return { label: SPEED_NAMES[printer?.state.speed ?? 2] ?? "STD", context: "SPEED", tone: COLORS.blue, disabled: stage !== "printing", glyph: "»" };
     case "preheat":
-      return textKeySvg({ label: "PREHEAT PLA", context: "220° / 60°", tone: COLORS.peach, disabled: running });
+      return { label: "PREHEAT PLA", context: "220° / 60°", tone: COLORS.peach, disabled: running, glyph: "♨" };
     case "cool":
-      return textKeySvg({ label: "COOL DOWN", context: "HEATERS OFF", tone: COLORS.blue, disabled: running });
+      return { label: "COOL DOWN", context: "HEATERS OFF", tone: COLORS.blue, disabled: running, glyph: "❄" };
     case "back":
-      return textKeySvg({ label: "BACK", context: "HOME", tone: COLORS.accent });
+      return { label: "BACK", context: "HOME", tone: COLORS.accent, glyph: "‹" };
   }
 }
 
@@ -303,11 +397,14 @@ async function renderDial(dial: DialAction): Promise<void> {
   const region = dial.coordinates?.column ?? 0;
   const feedback = dialFeedback.get(region);
   const live = feedback && feedback.until > Date.now() ? feedback : undefined;
-  const svg = stripRegionSvg(region, stripView(), live);
-  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-  if (lastImage.get(dial.id) === data) return;
-  lastImage.set(dial.id, data);
-  await dial.setFeedback({ "full-canvas": data });
+  const view = stripView();
+  const data = `data:image/svg+xml;base64,${Buffer.from(stripRegionSvg(region, view, live)).toString("base64")}`;
+  if (lastImage.get(dial.id) !== data) {
+    lastImage.set(dial.id, data);
+    await dial.setFeedback({ "full-canvas": data });
+  }
+  // The first dial speaks for the strip in Pocket Deck's status line; the others add nothing to it.
+  if (region === 0) await publishGlance(dial, () => stripGlance(view));
 }
 
 function stripView(): StripView {
@@ -590,6 +687,8 @@ class DeckDial extends SingletonAction {
     dials.add(event.action);
     lastImage.delete(event.action.id);
     void renderDial(event.action);
+    // One action serves all four dials; each says what it does where it sits.
+    void event.action.setTriggerDescription(DIAL_TRIGGERS[event.action.coordinates?.column ?? 0]);
   }
 
   override onWillDisappear(event: WillDisappearEvent): void {
@@ -702,14 +801,14 @@ async function renderOpenKey(key: KeyAction): Promise<void> {
   const best = fleet.printers
     .map((printer, index) => ({ printer, index }))
     .sort((left, right) => rank[left.printer.state.stage] - rank[right.printer.state.stage])[0];
-  // Anything waiting, here or on the bus, wins; otherwise the printer that matters most.
-  const svg = alertEntries().length
-    ? alertsImage("PRINT DECK")
-    : best ? printerKeySvg({ ...printerView(best.printer, best.index), selected: false }) : textKeySvg({ label: "PRINT DECK", context: "SETUP" });
-  const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-  if (lastImage.get(key.id) === data) return;
-  lastImage.set(key.id, data);
-  await key.setImage(data);
+  // A printer waiting on you wins; otherwise the printer that matters most.
+  const printerAlerts = alertEntries().filter((entry) => entry.kind === "printer");
+  const view: KeyView = printerAlerts.length
+    ? alertsView("PRINT DECK", printerAlerts)
+    : best
+      ? { kind: "printer", view: { ...printerView(best.printer, best.index), selected: false } }
+      : { kind: "text", view: { label: "PRINT DECK", context: "SETUP", glyph: "⚙", info: true } };
+  await drawKey(key, view);
 }
 
 // ---- Wiring
@@ -762,6 +861,10 @@ setInterval(() => {
 streamDeck.actions.registerAction(new DeckKey());
 streamDeck.actions.registerAction(new DeckDial());
 streamDeck.actions.registerAction(new OpenDeckKey());
+streamDeck.devices.onDeviceDidConnect(() => followStreamDeckPlus());
+streamDeck.devices.onDeviceDidDisconnect(() => followStreamDeckPlus());
+// Pocket Deck forgets a glance when its action disappears; the next appearance sends it again.
+streamDeck.actions.onWillDisappear((event) => lastGlance.delete(event.action.id));
 void streamDeck.connect();
 void fleet.start().catch((error) => streamDeck.logger.error(`Couldn't start: ${String(error)}`));
 board.start();

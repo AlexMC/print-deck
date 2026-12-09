@@ -52,6 +52,8 @@ export class PrinterConnection {
     });
     client.on("message", (_topic, buffer) => this.receive(buffer));
     client.on("close", () => {
+      // A client stopped before a later start() must not take the new one's state down.
+      if (this.client !== client) return;
       if (this.state.online) this.log.info(`${this.config.name}: disconnected`);
       this.raw = {};
       clearTimeout(this.emitTimer);

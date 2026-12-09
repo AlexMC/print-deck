@@ -1,5 +1,6 @@
 // Key and touch-strip images in Rex Deck's Arcade look: a glowing stepped frame, a marquee bar, pixel words.
 import type { Stage, Tray } from "./bambu/state.js";
+import type { DialGlance, Glance, GlanceIcon, Tone } from "./glance.js";
 import { PIXEL_FONT_HEIGHT, pixelText, pixelTextCells, sprite, STATE_GLYPH_SIZE, STATE_GLYPHS, steppedFrame } from "./pixel.js";
 
 export const KEY = 144;
@@ -45,8 +46,14 @@ export type PrinterKeyView = {
   selected: boolean;
   /** Second frame of the needs-you blink. */
   flash: boolean;
+  /** The printer stopped and waits for someone: paused, failed, or an HMS error. */
+  needsYou: boolean;
   /** Animation tick, for the spark at the head of the progress frame. */
   frame: number;
+  /** The plate's picture as a data: URL, once found. */
+  image: string | null;
+  /** The colour of the filament feeding the print, when known. */
+  filament: string | null;
 };
 
 /**
@@ -81,20 +88,32 @@ export function printerKeySvg(view: PrinterKeyView): string {
   return svgKey(`${tile(tone, filled, view.stage === "idle")}${progress}${marquee}${body}`);
 }
 
-export type JobKeyView = { job: string; plate: number; image: string | null; layer: number; layers: number; stage: Stage };
+export type JobKeyView = {
+  job: string; plate: number; image: string | null; layer: number; layers: number; stage: Stage;
+  /** The colour of the filament feeding the print, when known. */
+  filament: string | null;
+};
 
 /** The plate being printed: the layer count in the marquee, the slicer's picture of the plate when found, its name. */
 export function jobKeySvg(view: JobKeyView): string {
   const tone = STAGE_COLORS[view.stage];
   const idle = !view.job;
-  const title = idle ? "NO JOB" : view.layers && view.stage !== "finished" ? `L ${view.layer}/${view.layers}` : view.plate ? `PLATE ${view.plate}` : "JOB";
   const picture = view.image
     ? `<image href="${view.image}" x="30" y="31" width="84" height="84" preserveAspectRatio="xMidYMid meet"/>`
     : sprite(idle ? STATE_GLYPHS.idle : STATE_GLYPHS.preparing, (KEY - STATE_GLYPH_SIZE * 3) / 2, 46, 3, idle ? COLORS.dim : tone);
-  return svgKey(`${tile(tone, false, idle)}${marqueeBar(title, tone, false, idle, false)}${picture}${monoLine(view.job, 130, COLORS.text, 12)}`);
+  return svgKey(`${tile(tone, false, idle)}${marqueeBar(jobMarquee(view), tone, false, idle, false)}${picture}${monoLine(view.job, 130, COLORS.text, 12)}`);
 }
 
-export type CountKeyView = { label: string; count: number; detail: string; tone: string; flash: boolean };
+function jobMarquee(view: JobKeyView): string {
+  if (!view.job) return "NO JOB";
+  return view.layers && view.stage !== "finished" ? `L ${view.layer}/${view.layers}` : view.plate ? `PLATE ${view.plate}` : "JOB";
+}
+
+export type CountKeyView = {
+  label: string; count: number; detail: string; tone: string; flash: boolean;
+  /** The most urgent of what it counts, for its glance. */
+  level: Tone;
+};
 
 /** A big pixel number with a word under it, such as the alert count. */
 export function countKeySvg(view: CountKeyView): string {
@@ -139,7 +158,13 @@ export function trayKeySvg(view: TrayKeyView): string {
   return svgKey(`${view.feeding ? feedingTile(visible, view.frame) : tile(visible, false, false)}${marqueeBar(material, visible, false, false, view.feeding)}${body}`);
 }
 
-export type TextKeyView = { label: string; context?: string; tone?: string; danger?: boolean; disabled?: boolean; feedback?: "ok" | "error" };
+export type TextKeyView = {
+  label: string; context?: string; tone?: string; danger?: boolean; disabled?: boolean; feedback?: "ok" | "error";
+  /** One character for the key in Pocket Deck's smallest views; ▶ when unset. */
+  glyph?: string;
+  /** Neutral information, such as the setup key, rather than a command. */
+  info?: boolean;
+};
 
 /** A key that is only words, such as PAUSE or PREHEAT PLA; feedback fills it green or red for a moment. */
 export function textKeySvg(view: TextKeyView): string {
@@ -157,6 +182,195 @@ export function textKeySvg(view: TextKeyView): string {
 
 export function blankKeySvg(): string {
   return svgKey(`<rect width="${KEY}" height="${KEY}" fill="#000000"/>`);
+}
+
+/** Everything a key can show: its picture and its glance come from the same view. */
+export type KeyView =
+  | { kind: "printer"; view: PrinterKeyView }
+  | { kind: "job"; view: JobKeyView }
+  | { kind: "count"; view: CountKeyView }
+  | { kind: "tray"; view: TrayKeyView }
+  | { kind: "text"; view: TextKeyView }
+  | { kind: "camera"; tile: string | null }
+  | { kind: "blank" };
+
+export function keySvg(key: KeyView): string {
+  switch (key.kind) {
+    case "printer": return printerKeySvg(key.view);
+    case "job": return jobKeySvg(key.view);
+    case "count": return countKeySvg(key.view);
+    case "tray": return trayKeySvg(key.view);
+    case "text": return textKeySvg(key.view);
+    case "camera": return cameraKeySvg(key.tile);
+    case "blank": return blankKeySvg();
+  }
+}
+
+// ---- Glances: what a key or dial means, for Pocket Deck's skins.
+
+/** Pocket Deck drops glances with longer text or bigger pictures. */
+const GLANCE_TEXT = 80;
+const GLANCE_IMAGE = 512 * 1024;
+const LINE = 40;
+
+/** A key's glance; null for blank and camera keys. Animation ticks and the blink's flash don't change it. */
+export function keyGlance(key: KeyView): Glance | null {
+  switch (key.kind) {
+    case "printer": return printerGlance(key.view);
+    case "job": return jobGlance(key.view);
+    case "count": return countGlance(key.view);
+    case "tray": return trayGlance(key.view);
+    case "text": return textGlance(key.view);
+    case "camera":
+    case "blank":
+      return null;
+  }
+}
+
+function printerGlance(view: PrinterKeyView): Glance {
+  const tag = `p${view.player} ${view.name.toLowerCase()}`;
+  const title = view.name;
+  const percent = Math.round(view.percent);
+  /** An HMS error on a printer that isn't paused or failed. */
+  const hms = view.needsYou && view.stage !== "paused" && view.stage !== "failed";
+  const said = (...parts: string[]) => {
+    const detail = [hms ? "HMS error" : "", ...parts].filter(Boolean).join(" · ");
+    return detail ? { detail: truncate(detail, GLANCE_TEXT) } : {};
+  };
+  const alarm = hms ? { blink: true } : {};
+  switch (view.stage) {
+    case "offline":
+      return { tag, title, state: "OFF", ...said(sentence(view.eta.toLowerCase())), tone: "off", glyph: "⏻" };
+    case "idle":
+      return { tag, title, state: "READY", ...said(), tone: hms ? "error" : "idle", glyph: "–", ...alarm };
+    case "finished":
+      // A finished or failed printer's `eta` is its job's name.
+      return { tag, title, state: "CLEAR PLATE", ...said(view.eta), tone: "done", glyph: "✓", icon: { kind: "printer", ...(view.filament ? { color: view.filament } : {}) } };
+    case "failed":
+      return { tag, title, state: "FAILED", ...said(view.eta), tone: "error", glyph: "✕", blink: true };
+    case "printing":
+    case "preparing":
+    case "paused": {
+      const icon: GlanceIcon = { kind: "progress", value: Math.min(1, Math.max(0, view.percent / 100)), ...partLook(view.image, view.filament) };
+      const detail = said(sentence(view.step.toLowerCase()), view.eta ? `Ends ${view.eta.toLowerCase()}` : "");
+      if (view.stage === "paused") return { tag, title, state: "PAUSED", ...detail, tone: "blocked", glyph: "!", icon, blink: true };
+      const printing = view.stage === "printing";
+      return {
+        tag, title, state: printing ? `${percent}%` : "PREPARING", ...detail, tone: hms ? "error" : "working",
+        glyph: printing && percent < 100 ? `${percent}%` : "»", icon, ...alarm
+      };
+    }
+  }
+}
+
+function jobGlance(view: JobKeyView): Glance {
+  if (!view.job) return { tag: "job", title: "No job", state: jobMarquee(view), tone: "idle", glyph: "–" };
+  return {
+    tag: view.plate ? `plate ${view.plate}` : "job",
+    title: truncate(view.job.replace(/_plate_\d+$/, "").replaceAll("_", " "), GLANCE_TEXT),
+    state: jobMarquee(view),
+    detail: truncate(view.job, GLANCE_TEXT),
+    tone: "info",
+    glyph: "▦",
+    icon: { kind: "part", ...partLook(view.image, view.filament) }
+  };
+}
+
+function countGlance(view: CountKeyView): Glance {
+  return {
+    tag: view.label.toLowerCase(),
+    title: view.label.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    state: view.count ? `${view.count} WAITING` : "CLEAR",
+    ...(view.count && view.detail ? { detail: view.detail } : {}),
+    tone: view.count ? view.level : "idle",
+    glyph: String(view.count),
+    summary: true
+  };
+}
+
+function trayGlance(view: TrayKeyView): Glance {
+  const tray = view.tray;
+  const tag = view.slot.toLowerCase();
+  if (!tray?.color) {
+    return view.offline
+      ? { tag, title: "Unknown", state: "—", tone: "off", glyph: "⏻" }
+      : { tag, title: "Empty", state: "EMPTY", tone: "empty", glyph: "–" };
+  }
+  const known = tray.remain !== null;
+  return {
+    tag,
+    title: tray.name || tray.material,
+    state: known ? `${tray.remain}%` : "—",
+    detail: [tray.material, view.feeding ? "feeding" : "", known ? "" : "amount unknown"].filter(Boolean).join(" · "),
+    tone: view.offline ? "off" : view.feeding ? "working" : "idle",
+    glyph: !known ? "?" : tray.remain === 100 ? "100" : `${tray.remain}%`,
+    icon: { kind: "spool", color: tray.color, level: tray.remain === null ? null : tray.remain / 100 }
+  };
+}
+
+function textGlance(view: TextKeyView): Glance {
+  const tone: Tone = view.feedback === "ok" ? "done" : view.feedback === "error" ? "error" : view.disabled ? "idle" : view.info ? "info" : "actions";
+  return {
+    tag: "print",
+    title: view.label,
+    state: view.feedback === "ok" ? "DONE" : view.feedback === "error" ? "FAILED" : (view.context || view.label).toUpperCase(),
+    tone,
+    glyph: view.feedback === "ok" ? "✓" : view.feedback === "error" ? "✕" : view.glyph ?? "▶"
+  };
+}
+
+/** The part drawn from the plate's picture when it fits Pocket Deck's limit, else in the filament's colour. */
+function partLook(image: string | null, color: string | null): { image: string } | { color: string } | Record<string, never> {
+  if (image && image.length <= GLANCE_IMAGE) return { image };
+  return color ? { color } : {};
+}
+
+/** The strip's status line, as the first dial reports it: the printer's state and live temperatures. */
+export function stripGlance(view: StripView): DialGlance {
+  switch (view.kind) {
+    case "dash":
+      return { line: fitLine([`P${view.lane.player} ${view.lane.name} ${laneState(view.lane)}`, ...view.gauges.map((gauge) => `${gauge.label.toLowerCase()} ${gauge.value}`)]) };
+    case "scoreboard":
+      return { line: fitLine(view.lanes.map((lane) => `P${lane.player} ${lane.name} ${laneState(lane)}`)) };
+    case "message":
+      return { line: fitLine([view.heading, view.title]) };
+    case "clear":
+      return { line: fitLine([view.title, view.detail]) };
+    case "setup":
+      return { line: fitLine([view.title]) };
+    case "offline":
+      return { line: fitLine([`${view.name} off`]) };
+    case "camera":
+      return { line: fitLine([view.title]) };
+  }
+}
+
+function laneState(lane: LaneView): string {
+  const percent = `${Math.round(lane.percent)}%`;
+  switch (lane.stage) {
+    case "printing": return percent;
+    case "paused": return `paused ${percent}`;
+    case "preparing": return "preparing";
+    case "finished": return "done";
+    case "failed": return "failed";
+    case "idle": return "ready";
+    case "offline": return "off";
+  }
+}
+
+/** Joins the parts that fit in a status line, in order; the first is cut to fit if it must. */
+function fitLine(parts: string[]): string {
+  let line = "";
+  for (const part of parts.filter(Boolean)) {
+    const next = line ? `${line} · ${part}` : part;
+    if (next.length > LINE) return line || truncate(part, LINE);
+    line = next;
+  }
+  return line;
+}
+
+function sentence(text: string): string {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
 }
 
 // ---- Touch strip: one 800×100 picture, each dial showing its 200-wide quarter.
