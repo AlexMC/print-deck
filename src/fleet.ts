@@ -142,6 +142,12 @@ export class Fleet {
     }).sort((left, right) => rank[left.kind] - rank[right.kind]);
   }
 
+  /** Whether a printer's finished job has been seen: its key then stops saying it waits for you. */
+  isSeen(index: number): boolean {
+    const printer = this.printers[index];
+    return printer?.state.stage === "finished" && this.seen[printer.config.serial] === jobKey(printer.state);
+  }
+
   /** Marks a printer's finished job as seen, so it leaves the alerts. */
   acknowledge(index: number): void {
     const printer = this.printers[index];

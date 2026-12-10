@@ -205,6 +205,7 @@ function printerView(printer: Printer, index: number): PrinterKeyView {
     selected: fleet.printers.length > 1 && index === fleet.selected,
     flash: blinkOn && state.needsYou,
     needsYou: state.needsYou,
+    seen: fleet.isSeen(index),
     frame,
     image: printer.plate,
     filament: activeFilament(printer)

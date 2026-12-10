@@ -48,6 +48,8 @@ export type PrinterKeyView = {
   flash: boolean;
   /** The printer stopped and waits for someone: paused, failed, or an HMS error. */
   needsYou: boolean;
+  /** Finished, and its STAGE CLEAR seen (or the job acknowledged): the plate still wants clearing, but nothing waits. */
+  seen: boolean;
   /** Animation tick, for the spark at the head of the progress frame. */
   frame: number;
   /** The plate's picture as a data: URL, once found. */
@@ -245,7 +247,8 @@ function printerGlance(view: PrinterKeyView): Glance {
       return { tag, title, state: "READY", ...said(), tone: hms ? "error" : "idle", glyph: "–", ...alarm };
     case "finished":
       // A finished or failed printer's `eta` is its job's name.
-      return { tag, title, state: "CLEAR PLATE", ...said(view.eta), tone: "done", glyph: "✓", icon: { kind: "printer", ...(view.filament ? { color: view.filament } : {}) } };
+      // Seen, the print no longer waits for you (Pocket Deck stops counting and blinking it), as Rex Deck's seen panes.
+      return { tag, title, state: "CLEAR PLATE", ...said(view.eta), tone: view.seen ? "idle" : "done", glyph: "✓", icon: { kind: "printer", ...(view.filament ? { color: view.filament } : {}) } };
     case "failed":
       return { tag, title, state: "FAILED", ...said(view.eta), tone: "error", glyph: "✕", blink: true };
     case "printing":

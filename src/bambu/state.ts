@@ -97,8 +97,14 @@ export function parseState(raw: RawReport): PrinterState {
   const stepId = num(print.stg_cur, -1);
   const step = stage === "printing" || stage === "paused" || stage === "preparing" ? STEPS[stepId] ?? "" : "";
   const hms = hmsMessages(print.hms);
-  const errors = hms.filter((message) => message.severity === 1 || message.severity === 2).map((message) => message.code);
   const printError = num(print.print_error, 0);
+  // Fatal messages always need you. A serious one only when the printer stopped for it: paused or failed, or
+  // showing an error on its screen (`print_error`). Bambu files advisories as serious too, and prints on through
+  // them: the X1C's "filament exposure metering failed" (0C00-0300-0002-0001) only warns that its first-layer
+  // inspection may be less accurate.
+  const stopped = stage === "paused" || stage === "failed" || printError !== 0;
+  const isError = (message: { severity: number }) => message.severity === 1 || (message.severity === 2 && stopped);
+  const errors = hms.filter(isError).map((message) => message.code);
   return {
     online: true,
     stage,
@@ -120,7 +126,7 @@ export function parseState(raw: RawReport): PrinterState {
     trays: traysOf(print),
     humidity: humidityOf(print),
     errors,
-    notices: hms.filter((message) => message.severity !== 1 && message.severity !== 2).map((message) => message.code),
+    notices: hms.filter((message) => !isError(message)).map((message) => message.code),
     printError,
     camera: cameraOf(print)
   };
@@ -229,7 +235,7 @@ function humidityOf(print: Record<string, unknown>): number | null {
 /**
  * HMS messages with their severity, the top half of `code`: 1 fatal, 2 serious, 3 common, 4 info
  * (ha-bambulab's HMS_SEVERITY_LEVELS). The printer reports routine steps at "common", such as its
- * first-layer inspection, so only fatal and serious ones are errors.
+ * first-layer inspection; which ones are errors, `parseState` decides.
  */
 function hmsMessages(hms: unknown): Array<{ code: string; severity: number }> {
   if (!Array.isArray(hms)) return [];

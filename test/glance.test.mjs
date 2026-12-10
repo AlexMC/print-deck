@@ -6,7 +6,7 @@ import { keyGlance, stripGlance } from "../.preview/render.js";
 const plate = "data:image/png;base64,iVBORw0KGgo=";
 const x1c = {
   player: 2, name: "X1C", stage: "printing", step: "", percent: 67, eta: "15:20 · 49M", selected: false, flash: false,
-  needsYou: false, frame: 3, image: plate, filament: "#d9dde3"
+  needsYou: false, seen: false, frame: 3, image: plate, filament: "#d9dde3"
 };
 const printer = (view) => keyGlance({ kind: "printer", view: { ...x1c, ...view } });
 const tray = (view) => keyGlance({ kind: "tray", view: { slot: "A1", feeding: false, offline: false, frame: 0, ...view } });
@@ -25,6 +25,8 @@ test("a printer's glance follows its stage", () => {
     tag: "p2 x1c", title: "X1C", state: "CLEAR PLATE", detail: "full_size_hex_spool_plate_1", tone: "done", glyph: "✓",
     icon: { kind: "printer", color: "#d9dde3" }
   });
+  const seen = printer({ stage: "finished", eta: "full_size_hex_spool_plate_1", seen: true });
+  assert.deepEqual([seen.state, seen.tone], ["CLEAR PLATE", "idle"], "seen, a finished print no longer waits for you");
   assert.deepEqual(printer({ stage: "offline", eta: "SEEN 14:20", image: null, filament: null }), {
     tag: "p2 x1c", title: "X1C", state: "OFF", detail: "Seen 14:20", tone: "off", glyph: "⏻"
   });

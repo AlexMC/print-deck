@@ -53,16 +53,23 @@ test("partial reports update only what they carry, as P1 and A1 printers send th
   assert.equal(state.needsYou, true);
 });
 
-test("routine HMS messages, like the X1C inspecting the first layer, don't need you", () => {
+test("HMS messages the printer prints on through, like the X1C inspecting the first layer, don't need you", () => {
   // Seen on the X1C mid-print: attr 0x0C000300, code 0x0003000B, severity 3 ("common").
   const inspecting = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x0c000300, code: 0x0003000b }] } }));
   assert.equal(inspecting.stage, "printing");
   assert.deepEqual(inspecting.errors, []);
   assert.deepEqual(inspecting.notices, ["0C00-0300-0003-000B"]);
   assert.equal(inspecting.needsYou, false);
-  const serious = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x05000200, code: 0x00020002 }, { attr: 0x0c000300, code: 0x0004000a }] } }));
-  assert.deepEqual([serious.errors, serious.notices], [["0500-0200-0002-0002"], ["0C00-0300-0004-000A"]]);
-  assert.equal(serious.needsYou, true, "a serious one still does");
+  // Seen on the X1C mid-print with dark filament: "filament exposure metering failed", severity 2 ("serious"), and
+  // the print carries on.
+  const metering = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x0c000300, code: 0x00020001 }] } }));
+  assert.deepEqual([metering.errors, metering.notices], [[], ["0C00-0300-0002-0001"]]);
+  assert.equal(metering.needsYou, false, "a serious one the printer prints on through doesn't");
+  const stopped = parseState(mergeReport(structuredClone(x1c), { print: { print_error: 0x0500_8061, hms: [{ attr: 0x05000200, code: 0x00020002 }, { attr: 0x0c000300, code: 0x0004000a }] } }));
+  assert.deepEqual([stopped.errors, stopped.notices], [["0500-0200-0002-0002"], ["0C00-0300-0004-000A"]]);
+  assert.equal(stopped.needsYou, true, "a serious one the printer shows as an error on its screen does");
+  const fatal = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x05000200, code: 0x00010001 }] } }));
+  assert.equal(fatal.needsYou, true, "a fatal one always does");
 });
 
 test("older firmware fields and packed temperatures both read", () => {
