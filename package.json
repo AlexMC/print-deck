@@ -11,6 +11,7 @@
     "setup": "rollup -c && node me.alexcarvalho.printdeck.sdPlugin/bin/setup.js",
     "profile": "sh scripts/package-profile.sh",
     "install-plugin": "sh scripts/install.sh",
+    "pack": "rollup -c && sh scripts/package-profile.sh && streamdeck pack me.alexcarvalho.printdeck.sdPlugin --output dist --force",
     "icons": "sh scripts/icons.sh"
   },
   "dependencies": {

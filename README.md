@@ -12,7 +12,18 @@ Everything runs on your network: no Bambu account, no cloud, no telemetry.
 
 ## Install
 
-Needs macOS, the Stream Deck app 7.1+, a Stream Deck+, Node.js 20+, `ffmpeg` for the camera (`brew install ffmpeg`), and `rsvg-convert` only to redraw icons or previews.
+Needs macOS, the Stream Deck app 7.1+, a Stream Deck+, Node.js 20+ for the setup, and `ffmpeg` for the camera (`brew install ffmpeg`).
+
+1. Download `me.alexcarvalho.printdeck.streamDeckPlugin` from the [latest release](https://github.com/AlexMC/print-deck/releases/latest) and open it. Stream Deck installs the plugin and the **Print Deck+** profile.
+2. Find your printers and save their access codes:
+
+   ```sh
+   node ~/Library/Application\ Support/com.elgato.StreamDeck/Plugins/me.alexcarvalho.printdeck.sdPlugin/bin/setup.js
+   ```
+
+### From source
+
+Also needs `rsvg-convert`, only to redraw icons or previews.
 
 ```sh
 npm install
@@ -20,7 +31,9 @@ npm run setup            # find your printers and save their access codes
 npm run install-plugin   # build, link into Stream Deck, offer the Print Deck+ profile
 ```
 
-`npm run setup` looks for printers on your local network by their MQTT port, and identifies each one by the serial number in its TLS certificate, so it works while Bambu Studio is open. It takes access codes from Bambu Studio when Studio has connected to the printer over LAN; otherwise it asks (the code is on the printer: Settings › Network on the X1, Settings › WLAN on the P1 and A1). The result goes to `~/.config/print-deck/printers.json`, readable only by you. Printers keep their place: the first is P1. Edit the file to rename a printer or swap P1 and P2; the plugin picks up the change by itself, and looks again for any printer it can't reach, for example after the router gives it a new address.
+### Setup
+
+The setup looks for printers on your local network by their MQTT port, and identifies each one by the serial number in its TLS certificate, so it works while Bambu Studio is open. It takes access codes from Bambu Studio when Studio has connected to the printer over LAN; otherwise it asks (the code is on the printer: Settings › Network on the X1, Settings › WLAN on the P1 and A1). The result goes to `~/.config/print-deck/printers.json`, readable only by you. Printers keep their place: the first is P1. Edit the file to rename a printer or swap P1 and P2; the plugin picks up the change by itself, and looks again for any printer it can't reach, for example after the router gives it a new address.
 
 ### Reading and controlling
 
@@ -74,6 +87,7 @@ Each printer runs an MQTT broker on port 8883 (TLS, user `bblp`, the access code
 ```sh
 npm run check     # typecheck and tests
 npm run preview   # render artifacts/preview/*.svg and .png from a recorded X1C report
+npm run pack      # build dist/me.alexcarvalho.printdeck.streamDeckPlugin, as a release ships it
 npm run icons     # redraw the plugin icons
 npm run install-plugin
 ```

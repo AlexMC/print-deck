@@ -33,6 +33,7 @@ import {
   type KeyView,
   type LaneView,
   type PrinterKeyView,
+  SETUP_HINT,
   stripGlance,
   stripRegionSvg,
   type StripView,
@@ -411,7 +412,7 @@ async function renderDial(dial: DialAction): Promise<void> {
 }
 
 function stripView(): StripView {
-  if (!fleet.printers.length) return { kind: "setup", title: "NO PRINTERS", detail: "Run npm run setup in print-deck" };
+  if (!fleet.printers.length) return { kind: "setup", title: "NO PRINTERS", detail: SETUP_HINT };
   if (camera) {
     const printer = fleet.printers[camera.printer];
     const progress = printer?.state.stage === "printing" ? ` ${Math.round(printer.state.percent)}%` : "";

@@ -420,7 +420,7 @@ export function stripRegionSvg(region: number, view: StripView, feedback?: { tex
     case "scoreboard":
       content = view.lanes.length
         ? view.lanes.slice(0, 2).map((lane, index) => laneSvg(lane, index * 400, 400)).join("")
-        : setupSvg("NO PRINTERS", "RUN NPM RUN SETUP");
+        : setupSvg("NO PRINTERS", SETUP_HINT);
       break;
     case "message":
       content = `${wash(view.tone)}${heading(view.heading, 28, view.tone)}
@@ -503,6 +503,9 @@ function sparkline(values: number[], x: number, y: number, width: number, height
   const points = values.map((value, index) => `${(x + index * step).toFixed(1)},${(y + height - ((value - low) / span) * height).toFixed(1)}`).join(" ");
   return `<polyline points="${points}" fill="none" stroke="${tone}" stroke-width="2.5" stroke-linejoin="round"/>`;
 }
+
+/** What the strip says before any printer is set up: setup runs from the repo or from the installed plugin. */
+export const SETUP_HINT = "Run Print Deck's setup: see Install in its README";
 
 function setupSvg(title: string, detail: string): string {
   return `${pixelText(title, 400, 22, 4, COLORS.accent)}

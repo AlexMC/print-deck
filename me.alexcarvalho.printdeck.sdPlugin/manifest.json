@@ -9,11 +9,19 @@
   "Icon": "imgs/plugin-icon",
   "CodePath": "bin/plugin.js",
   "SDKVersion": 3,
-  "Software": { "MinimumVersion": "7.1" },
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
   "OS": [
-    { "Platform": "mac", "MinimumVersion": "13" }
+    {
+      "Platform": "mac",
+      "MinimumVersion": "13"
+    }
   ],
-  "Nodejs": { "Version": "24", "Debug": "enabled" },
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "enabled"
+  },
   "UUID": "me.alexcarvalho.printdeck",
   "URL": "https://github.com/AlexMC/print-deck",
   "Profiles": [
@@ -31,18 +39,31 @@
       "UUID": "me.alexcarvalho.printdeck.key",
       "Icon": "imgs/action-icon",
       "Tooltip": "Part of the Print Deck+ profile: what it shows depends on its place (printers, plate, alerts, AMS spools).",
-      "Controllers": ["Keypad"],
+      "Controllers": [
+        "Keypad"
+      ],
       "UserTitleEnabled": false,
-      "States": [{ "Image": "imgs/key", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "imgs/key",
+          "TitleAlignment": "middle"
+        }
+      ]
     },
     {
       "Name": "Print Deck Dial",
       "UUID": "me.alexcarvalho.printdeck.dial",
       "Icon": "imgs/action-icon",
       "Tooltip": "Part of the Print Deck+ profile: printer and view, nozzle, bed, chamber and speed.",
-      "Controllers": ["Encoder"],
+      "Controllers": [
+        "Encoder"
+      ],
       "UserTitleEnabled": false,
-      "States": [{ "Image": "imgs/key" }],
+      "States": [
+        {
+          "Image": "imgs/key"
+        }
+      ],
       "Encoder": {
         "layout": "$A0",
         "TriggerDescription": {
@@ -57,9 +78,16 @@
       "UUID": "me.alexcarvalho.printdeck.open",
       "Icon": "imgs/action-icon",
       "Tooltip": "Put this on another profile: it shows the printer that matters most and opens Print Deck+. Hold dial 1 there to come back.",
-      "Controllers": ["Keypad"],
+      "Controllers": [
+        "Keypad"
+      ],
       "UserTitleEnabled": false,
-      "States": [{ "Image": "imgs/key", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "imgs/key",
+          "TitleAlignment": "middle"
+        }
+      ]
     }
   ]
 }
