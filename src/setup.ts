@@ -1,9 +1,10 @@
 // npm run setup: finds your printers and writes ~/.config/print-deck/printers.json.
 //   Access codes come from Bambu Studio when it has them, otherwise you're asked (input is not echoed).
 //   Printers keep their order and names across runs; new ones are added in name order, so P1 / P2 stay stable.
+//   The plugin does the same by itself, and asks for missing codes in a Print Deck key's settings.
 
 import { discoverPrinters } from "./bambu/discover.js";
-import { configPath, loadPrinters, modelName, type PrinterConfig, savePrinters, studioAccessCodes } from "./config.js";
+import { configPath, loadPrinters, maskSerial, mergePrinters, savePrinters, studioAccessCodes } from "./config.js";
 
 const existing = await loadPrinters();
 const studio = studioAccessCodes();
@@ -11,34 +12,24 @@ process.stdout.write("Looking for printers on your network… ");
 const found = await discoverPrinters();
 console.log(`${found.size} found.`);
 
-const known = new Map(existing.map((printer) => [printer.serial, printer]));
-const serials = [...new Set([...existing.map((printer) => printer.serial), ...found.keys(), ...studio.keys()])];
-const printers: PrinterConfig[] = [];
-for (const serial of serials) {
-  const previous = known.get(serial);
-  const accessCode = previous?.accessCode ?? studio.get(serial) ?? await ask(`Access code for ${modelName(serial)} ${mask(serial)} (printer screen › Network/WLAN; empty to skip): `);
-  if (!accessCode) continue;
-  printers.push({ name: previous?.name ?? modelName(serial), serial, accessCode, host: found.get(serial) ?? previous?.host ?? "" });
+const codes = new Map(studio);
+for (const printer of mergePrinters(existing, found, studio).needCode) {
+  const code = await ask(`Access code for ${printer.name} ${maskSerial(printer.serial)} (printer screen › Network/WLAN; empty to skip): `);
+  if (code) codes.set(printer.serial, code);
 }
-const ordered = [
-  ...printers.filter((printer) => known.has(printer.serial)),
-  ...printers.filter((printer) => !known.has(printer.serial)).sort((left, right) => left.name.localeCompare(right.name))
-];
-await savePrinters(ordered);
+const { printers } = mergePrinters(existing, found, codes);
+await savePrinters(printers);
 
+const known = new Set(existing.map((printer) => printer.serial));
 console.log(`\nWrote ${configPath}`);
-for (const [index, printer] of ordered.entries()) {
-  const source = known.get(printer.serial) ? "kept" : studio.has(printer.serial) ? "from Bambu Studio" : "entered";
-  console.log(`  P${index + 1}  ${printer.name.padEnd(8)} ${mask(printer.serial)}  ${(printer.host || "not found yet").padEnd(15)}  code ${source}`);
+for (const [index, printer] of printers.entries()) {
+  const source = known.has(printer.serial) ? "kept" : studio.has(printer.serial) ? "from Bambu Studio" : "entered";
+  console.log(`  P${index + 1}  ${printer.name.padEnd(8)} ${maskSerial(printer.serial)}  ${(printer.host || "not found yet").padEnd(15)}  code ${source}`);
 }
-if (ordered.some((printer) => !printer.host)) {
+if (printers.some((printer) => !printer.host)) {
   console.log("\nPrinters not found yet are looked for again while the plugin runs, for example once they're switched on.");
 }
 console.log("Rename a printer or change the P1/P2 order by editing the file; the plugin picks up changes by itself.");
-
-function mask(serial: string): string {
-  return `${serial.slice(0, 4)}…${serial.slice(-3)}`;
-}
 
 /** Reads a line without echoing it: the access code is a password. */
 function ask(question: string): Promise<string> {

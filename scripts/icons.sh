@@ -1,5 +1,5 @@
 #!/bin/sh
-# Draws the plugin's icons: a pixel nozzle over a first layer. Needs rsvg-convert.
+# Draws the plugin's icons, and the Marketplace app icon: a pixel nozzle over a first layer. Needs rsvg-convert.
 set -eu
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 imgs="$root/me.alexcarvalho.printdeck.sdPlugin/imgs"
@@ -19,6 +19,8 @@ SVG
 printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="#ffffff">%s</svg>\n' "$glyph" > "$work/category.svg"
 rsvg-convert -w 256 -h 256 "$work/plugin.svg" -o "$imgs/plugin-icon.png"
 rsvg-convert -w 512 -h 512 "$work/plugin.svg" -o "$imgs/plugin-icon@2x.png"
+mkdir -p "$root/artifacts/marketplace"
+rsvg-convert -w 288 -h 288 "$work/plugin.svg" -o "$root/artifacts/marketplace/app-icon.png"
 rsvg-convert -w 28 -h 28 "$work/category.svg" -o "$imgs/category-icon.png"
 rsvg-convert -w 56 -h 56 "$work/category.svg" -o "$imgs/category-icon@2x.png"
 echo "Wrote icons to $imgs"

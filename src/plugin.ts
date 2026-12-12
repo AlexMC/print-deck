@@ -22,8 +22,10 @@ import { CameraFeed } from "./bambu/camera.js";
 import type { Command } from "./bambu/commands.js";
 import { CommandRefusedError, PrinterOfflineError } from "./bambu/connection.js";
 import type { Stage } from "./bambu/state.js";
+import { ACCESS_CODE, maskSerial } from "./config.js";
 import { type Alert, Fleet, type Printer } from "./fleet.js";
 import type { DialGlance, Glance, Tone } from "./glance.js";
+import { isObject } from "./guards.js";
 import {
   COLORS,
   type GaugeView,
@@ -512,6 +514,11 @@ async function command(index: number, sent: Command, source: { key?: KeyAction; 
 
 function showFeedback(source: { key?: KeyAction; region?: number }, kind: "ok" | "error", label: string): void {
   const until = Date.now() + FEEDBACK_MS;
+  if (kind === "error") {
+    // Stream Deck's own sign that an action failed, as Elgato asks, under the message saying why.
+    if (source.key) void source.key.showAlert();
+    for (const dial of dials) if (source.region !== undefined && (dial.coordinates?.column ?? 0) === source.region) void dial.showAlert();
+  }
   if (source.key) keyFeedback.set(source.key.id, { kind, label, until });
   if (source.region !== undefined) dialFeedback.set(source.region, { text: label, tone: kind === "ok" ? COLORS.green : COLORS.red, until });
   renderAll();
@@ -842,6 +849,62 @@ async function renderOpenKey(key: KeyAction): Promise<void> {
       : { kind: "text", view: { label: "PRINT DECK", context: "SETUP", glyph: "⚙", info: true } };
   await drawKey(key, view);
 }
+
+// ---- Printer setup, in a Print Deck key's settings (its property inspector, setup.html)
+
+type SetupRequest = { kind: "find" } | { kind: "code"; serial: string; accessCode: string };
+
+function setupRequest(payload: unknown): SetupRequest | null {
+  const request = isObject(payload) ? payload.printDeckSetup : undefined;
+  if (!isObject(request)) return null;
+  if (request.kind === "find") return { kind: "find" };
+  if (request.kind === "code" && typeof request.serial === "string" && typeof request.accessCode === "string") {
+    return { kind: "code", serial: request.serial, accessCode: request.accessCode.trim() };
+  }
+  return null;
+}
+
+/** What the settings show: the printers set up, those found that need an access code, and whether a search runs. */
+function setupState() {
+  return {
+    printDeckSetup: {
+      searching: fleet.searching,
+      printers: fleet.printers.map((printer, index) => ({
+        player: `P${index + 1}`,
+        name: printer.config.name,
+        serial: printer.config.serial,
+        masked: maskSerial(printer.config.serial),
+        host: printer.config.host,
+        online: printer.state.online
+      })),
+      needCode: fleet.needCode.map((printer) => ({ ...printer, masked: maskSerial(printer.serial) }))
+    }
+  };
+}
+
+let lastSetupState = "";
+
+/** Sends the setup to the settings when they show and whenever it changes; nothing goes out while they're closed. */
+function sendSetupState(force = false): void {
+  if (!streamDeck.ui.action) return;
+  const state = setupState();
+  const text = JSON.stringify(state);
+  if (!force && text === lastSetupState) return;
+  lastSetupState = text;
+  void streamDeck.ui.sendToPropertyInspector(state);
+}
+
+streamDeck.ui.onDidAppear(() => sendSetupState(true));
+streamDeck.ui.onSendToPlugin((event) => {
+  const request = setupRequest(event.payload);
+  if (!request) return;
+  if (request.kind === "find") {
+    void fleet.findPrinters().catch((error) => streamDeck.logger.error(`Couldn't look for printers: ${String(error)}`));
+  } else if (ACCESS_CODE.test(request.accessCode)) {
+    void fleet.setAccessCode(request.serial, request.accessCode).catch((error) => streamDeck.logger.error(`Couldn't save the access code: ${String(error)}`));
+  }
+});
+fleet.subscribe(() => sendSetupState());
 
 // ---- Wiring
 

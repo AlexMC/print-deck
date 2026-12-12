@@ -1,9 +1,9 @@
 {
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "Print Deck",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "Author": "Alexandre Carvalho",
-  "Description": "Watch and drive your Bambu Lab printers from a Stream Deck+: progress, AMS spools, temperatures, alerts.",
+  "Description": "Watch and drive your Bambu Lab printers from a Stream Deck +: progress, AMS spools, temperatures, alerts.",
   "Category": "Print Deck",
   "CategoryIcon": "imgs/category-icon",
   "Icon": "imgs/plugin-icon",
@@ -38,6 +38,7 @@
       "Name": "Print Deck Key",
       "UUID": "me.alexcarvalho.printdeck.key",
       "Icon": "imgs/action-icon",
+      "PropertyInspectorPath": "setup.html",
       "Tooltip": "Part of the Print Deck+ profile: what it shows depends on its place (printers, plate, alerts, AMS spools).",
       "Controllers": [
         "Keypad"
@@ -77,6 +78,7 @@
       "Name": "Open Print Deck",
       "UUID": "me.alexcarvalho.printdeck.open",
       "Icon": "imgs/action-icon",
+      "PropertyInspectorPath": "setup.html",
       "Tooltip": "Put this on another profile: it shows the printer that matters most and opens Print Deck+. Hold dial 1 there to come back.",
       "Controllers": [
         "Keypad"

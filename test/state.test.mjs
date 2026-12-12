@@ -8,7 +8,7 @@ import { zipSync } from "fflate";
 import { payload } from "../.preview/bambu/commands.js";
 import { candidateNames, pngFrom3mf } from "../.preview/bambu/plate.js";
 import { mergeReport, parseState } from "../.preview/bambu/state.js";
-import { modelName, parsePrinters, studioAccessCodes } from "../.preview/config.js";
+import { ACCESS_CODE, mergePrinters, modelName, parsePrinters, studioAccessCodes } from "../.preview/config.js";
 import { pixelText } from "../.preview/pixel.js";
 import { cameraKeySvg, jobKeySvg, printerKeySvg, stripRegionSvg, trayKeySvg } from "../.preview/render.js";
 
@@ -108,6 +108,22 @@ test("printer config and Bambu Studio's saved codes", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("setting up keeps P1 in place: new printers follow in name order, unknown codes wait", () => {
+  const existing = [{ name: "MY X1C", serial: "00M0AAA", accessCode: "11112222", host: "" }];
+  // The set-up printer was found at a new address; a P1S has a code in Bambu Studio; an A1 mini has none.
+  const found = new Map([["01P0BBB", "192.168.1.31"], ["0300CCC", "192.168.1.32"], ["00M0AAA", "192.168.1.30"]]);
+  const studio = new Map([["01P0BBB", "33334444"], ["0390DDD", "55556666"]]);
+  const { printers, needCode } = mergePrinters(existing, found, studio);
+  assert.deepEqual(printers, [
+    { name: "MY X1C", serial: "00M0AAA", accessCode: "11112222", host: "192.168.1.30" },
+    { name: "A1", serial: "0390DDD", accessCode: "55556666", host: "" },
+    { name: "P1S", serial: "01P0BBB", accessCode: "33334444", host: "192.168.1.31" }
+  ], "kept first with its name and code; a code without a printer found still sets it up, to be found later");
+  assert.deepEqual(needCode, [{ serial: "0300CCC", name: "A1 MINI", host: "192.168.1.32" }]);
+  assert.deepEqual(mergePrinters(existing, new Map(), new Map()).printers, existing, "nothing found changes nothing");
+  assert.ok(ACCESS_CODE.test("12ab34CD") && !ACCESS_CODE.test("1234567") && !ACCESS_CODE.test("1234-678"));
 });
 
 test("the plate picture comes from the job's 3MF, the plate's small preview first", () => {

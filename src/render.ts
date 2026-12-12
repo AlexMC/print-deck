@@ -504,8 +504,8 @@ function sparkline(values: number[], x: number, y: number, width: number, height
   return `<polyline points="${points}" fill="none" stroke="${tone}" stroke-width="2.5" stroke-linejoin="round"/>`;
 }
 
-/** What the strip says before any printer is set up: setup runs from the repo or from the installed plugin. */
-export const SETUP_HINT = "Run Print Deck's setup: see Install in its README";
+/** What the strip says while no printer is set up: the plugin looks by itself, and asks in a key's settings. */
+export const SETUP_HINT = "Select a Print Deck key in Stream Deck to set up";
 
 function setupSvg(title: string, detail: string): string {
   return `${pixelText(title, 400, 22, 4, COLORS.accent)}

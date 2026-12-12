@@ -39,9 +39,48 @@ export function parsePrinters(value: unknown): PrinterConfig[] {
 
 export async function savePrinters(printers: PrinterConfig[], path = configPath): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(`${path}.tmp`, `${JSON.stringify({ printers }, null, 2)}\n`, { mode: 0o600 });
-  await rename(`${path}.tmp`, path);
+  // A temporary file per process: the Stream Deck app's copy of the plugin and Pocket Deck's may save at once.
+  const temporary = `${path}.${process.pid}.tmp`;
+  await writeFile(temporary, `${JSON.stringify({ printers }, null, 2)}\n`, { mode: 0o600 });
+  await rename(temporary, path);
   await chmod(path, 0o600);
+}
+
+/** A printer found on the network that isn't set up yet, because no access code is known for it. */
+export type FoundPrinter = { serial: string; name: string; host: string };
+
+/** Bambu Lab's LAN access codes are 8 letters or digits, shown on the printer's screen. */
+export const ACCESS_CODE = /^[0-9A-Za-z]{8}$/;
+
+/**
+ * Folds printers found on the network (serial → IP) and known access codes (serial → code, such as Bambu Studio's) into
+ * the printers already set up. Those keep their place, name and code, so P1 stays P1, and take a newly found IP; new
+ * ones follow in name order. Printers found with no code come back in `needCode`.
+ */
+export function mergePrinters(
+  existing: PrinterConfig[],
+  found: Map<string, string>,
+  codes: Map<string, string>
+): { printers: PrinterConfig[]; needCode: FoundPrinter[] } {
+  const known = new Set(existing.map((printer) => printer.serial));
+  const kept = existing.map((printer) => ({ ...printer, host: found.get(printer.serial) ?? printer.host }));
+  const added: PrinterConfig[] = [];
+  const needCode: FoundPrinter[] = [];
+  for (const serial of new Set([...found.keys(), ...codes.keys()])) {
+    if (known.has(serial)) continue;
+    const name = modelName(serial);
+    const host = found.get(serial) ?? "";
+    const accessCode = codes.get(serial);
+    if (accessCode) added.push({ name, serial, accessCode, host });
+    else needCode.push({ serial, name, host });
+  }
+  added.sort((left, right) => left.name.localeCompare(right.name));
+  return { printers: [...kept, ...added], needCode };
+}
+
+/** A serial number shortened for display, such as "00M0…789": enough to tell printers apart. */
+export function maskSerial(serial: string): string {
+  return `${serial.slice(0, 4)}…${serial.slice(-3)}`;
 }
 
 /**

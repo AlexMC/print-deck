@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Print Deck printers</title>
+  <style>
+    :root { color-scheme: dark; font: 13px system-ui, sans-serif; }
+    body { margin: 16px 18px; color: #f2f2f2; }
+    h1 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+    p { margin: 8px 0 0; color: #bdbdbd; line-height: 1.4; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: 10px 0; border-top: 1px solid #3a3a3a; }
+    li:last-child { border-bottom: 1px solid #3a3a3a; }
+    .name { font-weight: 600; }
+    .detail { margin-top: 2px; color: #bdbdbd; }
+    .online { color: #7fd68a; }
+    label { display: block; margin-top: 8px; color: #f2f2f2; }
+    input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 5px 7px; border: 1px solid #555; border-radius: 4px;
+      background: #1f1f1f; color: #f2f2f2; font: 13px ui-monospace, Menlo, monospace; letter-spacing: 0.08em; }
+    input[aria-invalid="true"] { border-color: #e5484d; }
+    .hint { margin-top: 4px; color: #bdbdbd; }
+    .hint.error { color: #ff8a8f; }
+    button { margin-top: 14px; padding: 6px 14px; border: 1px solid #555; border-radius: 4px; background: #3a3a3a; color: #f2f2f2; font: inherit; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    :focus-visible { outline: 2px solid #6ea8fe; outline-offset: 2px; }
+    a { color: #6ea8fe; }
+  </style>
+</head>
+<body>
+  <h1>Printers</h1>
+  <ul id="printers"></ul>
+  <p id="empty" hidden>None set up yet. Print Deck looks for Bambu Lab printers on your network and sets up those Bambu Studio has connected to over LAN.</p>
+  <button id="find" type="button" disabled>Look for printers</button>
+  <p id="status" role="status"></p>
+  <p>The access code is on the printer's screen: Settings › Network on the X1, Settings › WLAN on the P1 and A1. Rename printers or swap P1 and P2 in <code>~/.config/print-deck/printers.json</code>. <a id="guide" href="https://github.com/AlexMC/print-deck#setup">Setup guide</a></p>
+  <script>
+    // Print Deck's plugin sends { printDeckSetup: state } whenever the setup changes, and takes { printDeckSetup: request }.
+    const ACCESS_CODE = /^[0-9A-Za-z]{8}$/;
+    const list = document.querySelector("#printers");
+    const empty = document.querySelector("#empty");
+    const find = document.querySelector("#find");
+    const status = document.querySelector("#status");
+    let send = () => {};
+    let searched = false;
+    /** When each code was saved, by serial: a printer gets a few seconds to connect before it's said not to. */
+    const saved = new Map();
+    const CONNECT_GRACE_MS = 20_000;
+
+    window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent) => {
+      const connection = new WebSocket(`ws://127.0.0.1:${port}`);
+      send = (message) => connection.send(JSON.stringify({ context: uuid, ...message }));
+      connection.addEventListener("open", () => connection.send(JSON.stringify({ event: registerEvent, uuid })));
+      connection.addEventListener("message", ({ data }) => {
+        const message = JSON.parse(data);
+        const state = message.event === "sendToPropertyInspector" ? message.payload?.printDeckSetup : undefined;
+        if (state) render(state);
+      });
+      find.addEventListener("click", () => {
+        searched = true;
+        send({ event: "sendToPlugin", payload: { printDeckSetup: { kind: "find" } } });
+      });
+      document.querySelector("#guide").addEventListener("click", (event) => {
+        event.preventDefault();
+        send({ event: "openUrl", payload: { url: event.currentTarget.href } });
+      });
+    };
+
+    let lastState = null;
+
+    function render(state) {
+      lastState = state;
+      // Keep what's being typed: a state update must not wipe a half-entered code.
+      const typing = document.activeElement?.dataset.serial;
+      const typed = typing ? document.activeElement.value : "";
+      list.replaceChildren(
+        ...state.printers.map((printer) => row(`${printer.player} · ${printer.name}`, printer, printer.online ? null : "Not connected. If it's on, check its access code.")),
+        ...state.needCode.map((printer) => row(printer.name, { ...printer, online: false }, "Found on your network. Type its access code to set it up."))
+      );
+      if (typing) {
+        const input = list.querySelector(`input[data-serial="${CSS.escape(typing)}"]`);
+        if (input) {
+          input.value = typed;
+          input.focus();
+        }
+      }
+      empty.hidden = state.printers.length > 0 || state.needCode.length > 0;
+      find.disabled = state.searching;
+      find.textContent = state.searching ? "Looking for printers…" : "Look for printers";
+      status.textContent = state.searching ? "This takes a few seconds." : searched && !state.printers.length && !state.needCode.length
+        ? "No printers found. They must be on and on the same network as this Mac."
+        : "";
+    }
+
+    function row(title, printer, note) {
+      const item = document.createElement("li");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = title;
+      const detail = document.createElement("div");
+      detail.className = "detail";
+      const where = printer.host || "not found on the network yet";
+      detail.append(`${printer.masked} · ${where}`);
+      if (printer.online) {
+        const online = document.createElement("span");
+        online.className = "online";
+        online.textContent = " · Connected";
+        detail.append(online);
+      }
+      item.append(name, detail);
+      if (!note) return item;
+      if (Date.now() - (saved.get(printer.serial) ?? 0) < CONNECT_GRACE_MS) {
+        const connecting = document.createElement("p");
+        connecting.className = "hint";
+        connecting.textContent = "Saved. Connecting…";
+        item.append(connecting);
+        setTimeout(() => lastState && render(lastState), CONNECT_GRACE_MS);
+        return item;
+      }
+      item.append(codeField(printer, note));
+      return item;
+    }
+
+    function codeField(printer, note) {
+      const field = document.createElement("div");
+      const id = `code-${printer.serial}`;
+      const label = document.createElement("label");
+      label.htmlFor = id;
+      label.textContent = "Access code";
+      const input = document.createElement("input");
+      input.id = id;
+      input.dataset.serial = printer.serial;
+      input.maxLength = 8;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.id = `${id}-hint`;
+      hint.textContent = note;
+      input.setAttribute("aria-describedby", hint.id);
+      input.addEventListener("input", () => {
+        const value = input.value.trim();
+        const invalid = value.length > 0 && !ACCESS_CODE.test(value) && value.length >= 8;
+        input.setAttribute("aria-invalid", String(invalid));
+        hint.classList.toggle("error", invalid);
+        hint.textContent = invalid ? "An access code is 8 letters or digits." : note;
+        // Saved as soon as it's complete and valid: Stream Deck's settings have no Save button.
+        if (ACCESS_CODE.test(value)) {
+          saved.set(printer.serial, Date.now());
+          hint.textContent = "Saved. Connecting…";
+          input.blur();
+          send({ event: "sendToPlugin", payload: { printDeckSetup: { kind: "code", serial: printer.serial, accessCode: value } } });
+        }
+      });
+      field.append(label, input, hint);
+      return field;
+    }
+  </script>
+</body>
+</html>

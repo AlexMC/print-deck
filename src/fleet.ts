@@ -8,7 +8,7 @@ import { PrinterConnection } from "./bambu/connection.js";
 import { discoverPrinters } from "./bambu/discover.js";
 import { plateImage } from "./bambu/plate.js";
 import { OFFLINE, type PrinterState, type Stage, type Tray } from "./bambu/state.js";
-import { configPath, loadPrinters, type PrinterConfig, savePrinters } from "./config.js";
+import { configPath, type FoundPrinter, loadPrinters, mergePrinters, type PrinterConfig, savePrinters, studioAccessCodes } from "./config.js";
 import { isObject } from "./guards.js";
 
 type Log = { info: (message: string) => void; error: (message: string) => void };
@@ -57,6 +57,12 @@ export class Fleet {
   private configText = "";
   /** Paused, the fleet holds no printer connections and looks for no printers; it starts paused, until resume(). */
   private paused = true;
+  /** Printers on the network that aren't set up because no access code is known: a Print Deck key's settings ask. */
+  needCode: FoundPrinter[] = [];
+  /** A search for printers to set up is running, for the key's settings to say so. */
+  searching = false;
+  private setupSearch: Promise<void> | undefined;
+  private lastSetupSearch = 0;
 
   constructor(private readonly log: Log) {}
 
@@ -66,6 +72,7 @@ export class Fleet {
     setInterval(() => this.sample(), HISTORY_INTERVAL_MS);
     setInterval(() => {
       if (this.printers.some((printer) => !printer.state.online)) void this.rediscover();
+      else this.setUpByItself();
     }, DISCOVERY_INTERVAL_MS);
     // Watch the folder: saving the file replaces it, which a watch on the file itself would lose.
     await mkdir(dirname(configPath), { recursive: true });
@@ -99,6 +106,61 @@ export class Fleet {
     this.paused = false;
     for (const connection of this.connections) connection.start();
     if (this.connections.some((connection) => !connection.config.host)) void this.rediscover();
+    this.setUpByItself();
+  }
+
+  /**
+   * Looks for printers on the network and sets up every one Bambu Studio has an access code for; the others wait in
+   * `needCode` for one typed in a Print Deck key's settings. Printers already set up keep their place and name.
+   */
+  findPrinters(): Promise<void> {
+    if (this.setupSearch) return this.setupSearch;
+    this.searching = true;
+    this.emit();
+    this.setupSearch = (async () => {
+      try {
+        const found = await discoverPrinters();
+        this.lastSetupSearch = Date.now();
+        const existing = this.connections.map((connection) => connection.config);
+        const { printers, needCode } = mergePrinters(existing, found, studioAccessCodes());
+        this.needCode = needCode;
+        this.log.info(`Looked for printers: ${found.size} found, ${printers.length - existing.length} set up, ${needCode.length} need an access code`);
+        // Saving reloads the fleet through the folder watch.
+        if (JSON.stringify(printers) !== JSON.stringify(existing)) await savePrinters(printers);
+      } finally {
+        this.searching = false;
+        this.setupSearch = undefined;
+        this.emit();
+      }
+    })();
+    return this.setupSearch;
+  }
+
+  /**
+   * Takes an access code typed in a Print Deck key's settings: it sets up a printer found on the network, or replaces
+   * the code of one already set up, such as one that doesn't connect because its code was mistyped.
+   */
+  async setAccessCode(serial: string, accessCode: string): Promise<void> {
+    const existing = this.connections.map((connection) => connection.config);
+    const configured = existing.find((printer) => printer.serial === serial);
+    const found = this.needCode.find((printer) => printer.serial === serial);
+    let printers: PrinterConfig[];
+    if (configured) printers = existing.map((printer) => (printer.serial === serial ? { ...printer, accessCode } : printer));
+    else if (found) printers = mergePrinters(existing, new Map([[serial, found.host]]), new Map([[serial, accessCode]])).printers;
+    else return;
+    this.needCode = this.needCode.filter((printer) => printer.serial !== serial);
+    this.log.info(`${configured?.name ?? found?.name}: access code typed in the key's settings`);
+    await savePrinters(printers);
+    this.emit();
+  }
+
+  /**
+   * With no printer set up, the copy that holds the printers looks for them by itself, so installing the plugin is the
+   * whole setup when Bambu Studio has their codes. A paused copy leaves it to the other, so they don't both search.
+   */
+  private setUpByItself(): void {
+    if (this.paused || this.connections.length || Date.now() - this.lastSetupSearch < DISCOVERY_COOLDOWN_MS) return;
+    void this.findPrinters().catch((error) => this.log.error(`Couldn't look for printers: ${String(error)}`));
   }
 
   subscribe(listener: () => void): () => void {
@@ -174,9 +236,11 @@ export class Fleet {
       config, state: OFFLINE, finishAt: null, history: { nozzle: [], bed: [], chamber: [] }, plate: null, seenAt: null, trays: []
     }));
     this.selected = Math.min(this.selected, Math.max(0, configs.length - 1));
+    this.needCode = this.needCode.filter((printer) => !configs.some((config) => config.serial === printer.serial));
     this.log.info(`Printers: ${configs.map((config) => `${config.name} (${config.host || "no IP yet"})`).join(", ") || "none configured"}`);
     if (!this.paused) for (const connection of this.connections) connection.start();
     if (configs.some((config) => !config.host)) void this.rediscover();
+    this.setUpByItself();
     this.emit();
   }
 

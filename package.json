@@ -1,6 +1,6 @@
 {
   "name": "print-deck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
     "profile": "sh scripts/package-profile.sh",
     "install-plugin": "sh scripts/install.sh",
     "pack": "rollup -c && sh scripts/package-profile.sh && streamdeck pack me.alexcarvalho.printdeck.sdPlugin --output dist --force",
+    "marketplace": "rm -rf .preview && tsc --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck --outDir .preview --rootDir src src/bambu/state.ts src/render.ts && node scripts/render-marketplace.mjs",
     "icons": "sh scripts/icons.sh"
   },
   "dependencies": {
