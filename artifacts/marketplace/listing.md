@@ -59,7 +59,9 @@ Print Deck's code, documentation and this description were written with AI codin
 | Gallery 1 | `gallery-1-printers.png` |
 | Gallery 2 | `gallery-2-both.png` |
 | Gallery 3 | `gallery-3-controls.png` |
-| Demonstration video, 1920 × 1080 MP4 | `~/Downloads/print-deck-demo.mp4`, 58 s with the X1C (kept out of git) |
+| Gallery 4, the demonstration video (1920 × 1080 MP4, ≤ 50 MB) | `~/Downloads/print-deck-demo.mp4`, 58 s with the X1C, cover `~/Downloads/print-deck-demo-cover.png` (both kept out of git) |
+
+Maker Console has no separate field for the demonstration video: it goes in as a gallery item, with a 1920 × 960 cover.
 
 ## Release notes, 0.3.0
 
