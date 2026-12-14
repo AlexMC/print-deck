@@ -15,12 +15,16 @@ export class PrinterOfflineError extends Error {}
 const REPLY_WAIT_MS = 3000;
 const EMIT_THROTTLE_MS = 200;
 const RECONNECT_MS = 5000;
+/** CONNACK codes for a wrong password: 4 and 5 in MQTT 3.1.1, 134 and 135 in MQTT 5. */
+const REFUSED_CODES = new Set([4, 5, 134, 135]);
 
 /** One printer over its local MQTT broker (TLS on 8883, user bblp, the access code as password). */
 export class PrinterConnection {
   state: PrinterState = OFFLINE;
   /** Product name from get_version, such as "Bambu Lab X1 Carbon". */
   product = "";
+  /** The printer answered but turned the access code down on the last try; only a new code helps then. */
+  refused = false;
   private client: MqttClient | undefined;
   private raw: RawReport = {};
   private readonly listeners = new Set<() => void>();
@@ -45,6 +49,7 @@ export class PrinterConnection {
     this.client = client;
     client.on("connect", () => {
       this.failures = 0;
+      this.refused = false;
       this.log.info(`${this.config.name}: connected to ${this.config.host}`);
       client.subscribe(`device/${this.config.serial}/report`);
       void this.publish(payload({ kind: "pushall" }));
@@ -62,6 +67,13 @@ export class PrinterConnection {
     client.on("error", (error) => {
       this.failures++;
       if (this.failures === 1) this.log.error(`${this.config.name}: ${error.message}`);
+      // A printer that's off fails the same way as one that refused, as far as `online` goes: the settings need to
+      // tell them apart, so only a refusal asks for the code again.
+      const refused = "code" in error && REFUSED_CODES.has(Number(error.code));
+      if (refused !== this.refused) {
+        this.refused = refused;
+        for (const listener of this.listeners) listener();
+      }
       // An IP that stopped answering may have moved (DHCP); let the fleet look for the printer again.
       if (this.failures === 3) this.onUnreachable();
     });

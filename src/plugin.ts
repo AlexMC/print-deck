@@ -875,7 +875,8 @@ function setupState() {
         serial: printer.config.serial,
         masked: maskSerial(printer.config.serial),
         host: printer.config.host,
-        online: printer.state.online
+        online: printer.state.online,
+        refused: printer.refused
       })),
       needCode: fleet.needCode.map((printer) => ({ ...printer, masked: maskSerial(printer.serial) }))
     }

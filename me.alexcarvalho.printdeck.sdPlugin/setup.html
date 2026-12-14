@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Print Deck printers</title>
   <style>
-    :root { color-scheme: dark; font: 13px system-ui, sans-serif; }
+    /* Stream Deck's settings pane colour: without it, color-scheme paints the page a darker box. */
+    :root { color-scheme: dark; font: 13px system-ui, sans-serif; background: #2d2d2d; }
     body { margin: 16px 18px; color: #f2f2f2; }
     h1 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
     p { margin: 8px 0 0; color: #bdbdbd; line-height: 1.4; }
@@ -42,7 +43,11 @@
     const find = document.querySelector("#find");
     const status = document.querySelector("#status");
     let send = () => {};
-    let searched = false;
+    /** The printers before the search you started, to say when it found nothing new; null when you didn't start one. */
+    let before = null;
+    let wasSearching = false;
+    /** What the last search you started found, shown until the printers change. */
+    let result = { text: "", printers: "" };
     /** When each code was saved, by serial: a printer gets a few seconds to connect before it's said not to. */
     const saved = new Map();
     const CONNECT_GRACE_MS = 20_000;
@@ -57,7 +62,8 @@
         if (state) render(state);
       });
       find.addEventListener("click", () => {
-        searched = true;
+        before = lastState ? found(lastState) : "";
+        result = { text: "", printers: "" };
         send({ event: "sendToPlugin", payload: { printDeckSetup: { kind: "find" } } });
       });
       document.querySelector("#guide").addEventListener("click", (event) => {
@@ -74,8 +80,8 @@
       const typing = document.activeElement?.dataset.serial;
       const typed = typing ? document.activeElement.value : "";
       list.replaceChildren(
-        ...state.printers.map((printer) => row(`${printer.player} · ${printer.name}`, printer, printer.online ? null : "Not connected. If it's on, check its access code.")),
-        ...state.needCode.map((printer) => row(printer.name, { ...printer, online: false }, "Found on your network. Type its access code to set it up."))
+        ...state.printers.map((printer) => row(`${printer.player} · ${printer.name}`, printer, note(printer))),
+        ...state.needCode.map((printer) => row(printer.name, { ...printer, online: false }, { text: "Found on your network. Type its access code to set it up.", code: true }))
       );
       if (typing) {
         const input = list.querySelector(`input[data-serial="${CSS.escape(typing)}"]`);
@@ -87,9 +93,29 @@
       empty.hidden = state.printers.length > 0 || state.needCode.length > 0;
       find.disabled = state.searching;
       find.textContent = state.searching ? "Looking for printers…" : "Look for printers";
-      status.textContent = state.searching ? "This takes a few seconds." : searched && !state.printers.length && !state.needCode.length
-        ? "No printers found. They must be on and on the same network as this Mac."
-        : "";
+      const printers = found(state);
+      if (wasSearching && !state.searching && before !== null) {
+        const text = !state.printers.length && !state.needCode.length
+          ? "No printers found. They must be on and on the same network as this Mac."
+          : printers === before ? "No new printers found. A printer that's off is found once it's switched on." : "";
+        result = { text, printers };
+        before = null;
+      }
+      wasSearching = state.searching;
+      status.textContent = state.searching ? "This takes a few seconds." : printers === result.printers ? result.text : "";
+    }
+
+    /** The printers a search can change: which ones there are and where they were found. */
+    function found(state) {
+      return JSON.stringify([...state.printers, ...state.needCode].map((printer) => [printer.serial, printer.host]));
+    }
+
+    /** What a printer that isn't connected needs. Only a refused code is fixed by typing it again; one that's off just needs switching on. */
+    function note(printer) {
+      if (printer.online) return null;
+      if (printer.refused) return { text: "It turned its access code down. Type the code from its screen.", code: true };
+      if (printer.host) return { text: "Not answering. Switch it on: the deck connects by itself.", code: false };
+      return { text: "Switch it on: the deck finds it by itself.", code: false };
     }
 
     function row(title, printer, note) {
@@ -109,6 +135,7 @@
       }
       item.append(name, detail);
       if (!note) return item;
+      // Checked before the note: right after a code is saved the printer is reloaded and isn't connected yet.
       if (Date.now() - (saved.get(printer.serial) ?? 0) < CONNECT_GRACE_MS) {
         const connecting = document.createElement("p");
         connecting.className = "hint";
@@ -117,7 +144,14 @@
         setTimeout(() => lastState && render(lastState), CONNECT_GRACE_MS);
         return item;
       }
-      item.append(codeField(printer, note));
+      if (!note.code) {
+        const hint = document.createElement("p");
+        hint.className = "hint";
+        hint.textContent = note.text;
+        item.append(hint);
+        return item;
+      }
+      item.append(codeField(printer, note.text));
       return item;
     }
 

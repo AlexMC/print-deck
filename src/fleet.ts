@@ -33,6 +33,8 @@ export type Printer = {
   seenAt: number | null;
   /** The AMS spools from its last report, kept while it's off. */
   trays: Tray[];
+  /** It turned its access code down on the last try. */
+  refused: boolean;
 };
 
 export type AlertKind = "failed" | "paused" | "error" | "finished";
@@ -233,7 +235,7 @@ export class Fleet {
       return connection;
     });
     this.printers = configs.map((config) => ({
-      config, state: OFFLINE, finishAt: null, history: { nozzle: [], bed: [], chamber: [] }, plate: null, seenAt: null, trays: []
+      config, state: OFFLINE, finishAt: null, history: { nozzle: [], bed: [], chamber: [] }, plate: null, seenAt: null, trays: [], refused: false
     }));
     this.selected = Math.min(this.selected, Math.max(0, configs.length - 1));
     this.needCode = this.needCode.filter((printer) => !configs.some((config) => config.serial === printer.serial));
@@ -275,6 +277,7 @@ export class Fleet {
     const previous = printer.state;
     const state = connection.state;
     printer.state = state;
+    printer.refused = connection.refused;
     if (state.online) {
       printer.seenAt = Date.now();
       printer.trays = state.trays;
