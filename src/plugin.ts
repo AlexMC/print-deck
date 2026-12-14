@@ -206,8 +206,8 @@ function printerView(printer: Printer, index: number): PrinterKeyView {
     percent: state.percent,
     eta: etaText(printer),
     selected: fleet.printers.length > 1 && index === fleet.selected,
-    flash: blinkOn && state.needsYou,
-    needsYou: state.needsYou,
+    flash: blinkOn && fleet.needsYou(index),
+    needsYou: fleet.needsYou(index),
     seen: fleet.isSeen(index),
     frame,
     image: printer.plate,
@@ -279,7 +279,7 @@ const ALERT_LEVELS: Record<Alert["kind"], Tone> = { failed: "error", paused: "bl
 const LEVEL_GLANCES: Record<Level, Tone> = { "needs-you": "blocked", failed: "error", done: "done", info: "info" };
 
 function entryView(entry: AlertEntry): StripView {
-  if (entry.kind === "printer") return alertView(entry.alert);
+  if (entry.kind === "printer") return { ...alertView(entry.alert), ...(entry.alert.kind === "error" ? { action: "HOLD TO DISMISS" } : {}) };
   const { item } = entry;
   return {
     kind: "message", heading: `${item.sourceName} · ${LEVEL_WORDS[item.level]}`, title: item.title, detail: item.detail ?? "", tone: LEVEL_TONES[item.level],
@@ -288,10 +288,15 @@ function entryView(entry: AlertEntry): StripView {
   };
 }
 
-/** Holding Alerts: a printer here is selected; another source's item is opened by its owner. */
+/** Holding Alerts: a printer here is selected, and its HMS errors dismissed; another source's item is opened by its owner. */
 async function openEntry(entry: AlertEntry, key: KeyAction): Promise<void> {
   if (entry.kind === "printer") {
     fleet.select(entry.alert.printer);
+    if (entry.alert.kind === "error") {
+      fleet.dismissErrors(entry.alert.printer);
+      showFeedback({ key }, "ok", "DISMISSED");
+      return;
+    }
     fleet.acknowledge(entry.alert.printer);
     return;
   }
@@ -951,7 +956,7 @@ setInterval(() => {
 }, TICK_MS);
 setInterval(() => {
   const wasOn = blinkOn;
-  blinkOn = !blinkOn && fleet.printers.some((printer) => printer.state.needsYou);
+  blinkOn = !blinkOn && fleet.printers.some((_, index) => fleet.needsYou(index));
   if (blinkOn !== wasOn) scheduleRender();
 }, BLINK_MS);
 

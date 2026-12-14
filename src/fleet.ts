@@ -200,7 +200,7 @@ export class Fleet {
       const { stage, errors } = printer.state;
       if (stage === "failed") return [{ printer: index, kind: "failed" }];
       if (stage === "paused") return [{ printer: index, kind: "paused" }];
-      if (errors.length) return [{ printer: index, kind: "error" }];
+      if (errors.length && !this.isDismissed(index)) return [{ printer: index, kind: "error" }];
       if (stage === "finished" && this.seen[printer.config.serial] !== jobKey(printer.state)) return [{ printer: index, kind: "finished" }];
       return [];
     }).sort((left, right) => rank[left.kind] - rank[right.kind]);
@@ -210,6 +210,35 @@ export class Fleet {
   isSeen(index: number): boolean {
     const printer = this.printers[index];
     return printer?.state.stage === "finished" && this.seen[printer.config.serial] === jobKey(printer.state);
+  }
+
+  /** Whether a printer's HMS errors are the ones you dismissed by holding Alerts. */
+  isDismissed(index: number): boolean {
+    const printer = this.printers[index];
+    return !!printer?.state.errors.length && this.seen[dismissedKey(printer.config.serial)] === errorCodes(printer.state);
+  }
+
+  /** Whether a printer waits for you: paused or failed, or with HMS errors you haven't dismissed. Its key blinks. */
+  needsYou(index: number): boolean {
+    const printer = this.printers[index];
+    if (!printer?.state.needsYou) return false;
+    return printer.state.stage === "paused" || printer.state.stage === "failed" || !this.isDismissed(index);
+  }
+
+  /**
+   * Dismisses a printer's HMS errors: the printer keeps listing an error after you acknowledge it on its screen, so
+   * without this its alert would stay for the rest of the print. A different error brings the alert back.
+   */
+  dismissErrors(index: number): void {
+    const printer = this.printers[index];
+    if (!printer?.state.errors.length) return;
+    const key = dismissedKey(printer.config.serial);
+    const codes = errorCodes(printer.state);
+    if (this.seen[key] === codes) return;
+    this.seen[key] = codes;
+    this.log.info(`${printer.config.name}: HMS ${codes} dismissed`);
+    void saveSeen(this.seen).catch((error) => this.log.error(`Couldn't save seen jobs: ${String(error)}`));
+    this.emit();
   }
 
   /** Marks a printer's finished job as seen, so it leaves the alerts. */
@@ -278,6 +307,13 @@ export class Fleet {
     const state = connection.state;
     printer.state = state;
     printer.refused = connection.refused;
+    // A dismissal lasts while the printer lists those errors: once it clears them, the same error later alerts again.
+    // Only a connected printer's empty list counts; one that's off reports none.
+    const dismissed = dismissedKey(printer.config.serial);
+    if (state.online && !state.errors.length && this.seen[dismissed] !== undefined) {
+      delete this.seen[dismissed];
+      void saveSeen(this.seen).catch((error) => this.log.error(`Couldn't save seen jobs: ${String(error)}`));
+    }
     if (state.online) {
       printer.seenAt = Date.now();
       printer.trays = state.trays;
@@ -331,6 +367,15 @@ export class Fleet {
 
 function jobKey(state: PrinterState): string {
   return `${state.job}|${state.plate}|${state.layers}`;
+}
+
+/** Dismissed errors live in seen.json beside the finished jobs, so the other copy of this plugin honours them too. */
+function dismissedKey(serial: string): string {
+  return `${serial}:dismissed`;
+}
+
+function errorCodes(state: PrinterState): string {
+  return [...state.errors].sort().join(",");
 }
 
 function push(values: number[], value: number): void {
