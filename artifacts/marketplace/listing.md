@@ -59,24 +59,32 @@ Print Deck's code, documentation and this description were written with AI codin
 | Gallery 1 | `gallery-1-printers.png` |
 | Gallery 2 | `gallery-2-both.png` |
 | Gallery 3 | `gallery-3-controls.png` |
-| Demonstration video, 1920 × 1080 MP4 | yours, with a real printer |
+| Demonstration video, 1920 × 1080 MP4 | `~/Downloads/print-deck-demo.mp4`, 58 s with the X1C (kept out of git) |
 
-## Release notes, 0.2.0
+## Release notes, 0.3.0
 
 ```text
 First release on Marketplace.
 • Sets itself up: finds your printers on the network and takes their access codes from Bambu Studio.
-• A Print Deck key's settings list your printers and take the access code of any other.
+• A Print Deck key's settings list your printers, say which are connected, and ask for an access code only when a printer refuses it.
+• Hold Alerts on a printer error to dismiss it; a different error brings it back.
 • Stream Deck's alert shows on a key or dial when a command fails.
 ```
 
 ## The demonstration video
 
-About 30 to 60 seconds, 1920 × 1080 MP4, under 250 MB, showing it work with a real printer:
+About 30 to 60 seconds, 1920 × 1080 MP4, under 250 MB, showing it work with a real printer. One printer is enough:
+Elgato asks to see the plugin working with the hardware, not every feature. Film the deck and the printer together,
+landscape, so the printer's response is in the same shot.
 
-1. Print Deck+ on the Stream Deck + with a print running: the printer key filling up, the spools, the temperatures.
-2. Press a printer key, then turn dial 1 to switch printers, and press it for both side by side.
-3. Hold a printer key for its controls, and press Light.
-4. Optional: a print finishing, for STAGE CLEAR.
+1. Start on your usual profile: the Open Print Deck key shows the printer. Press it, and the deck switches to Print Deck+.
+2. With a print running, hold still for a few seconds: the printer key filling up, the plate picture, the spool that's
+   feeding, and the temperatures with their graphs on the screen. The other printer's key showing OFF is fine. Don't
+   turn dials 2 to 4 during the print: a dial that rests sets a new temperature or speed.
+3. Hold the printer key for its controls and press Light: the printer's light switches on in the shot. Press Light
+   again, then Back.
+4. Optional: press the Plate key for the camera across the keys, then any key to go back. Leave it out if it films
+   your room.
+5. Optional: a print finishing, for STAGE CLEAR.
 
-Leave out the camera view if it films your room.
+Send the recording as it comes off the phone: it gets trimmed to 30–60 s and converted to 1920 × 1080 H.264.
