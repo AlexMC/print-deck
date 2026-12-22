@@ -79,6 +79,29 @@ export const OFFLINE: PrinterState = {
   speed: 2, light: null, fan: 0, trays: [], humidity: null, errors: [], notices: [], printError: 0, camera: "off"
 };
 
+/**
+ * Keeps an HMS error back until the printer has kept it `holdMs`. The A1 mini raises a fatal "Studio / Suite is not
+ * compatible with this device" (0500-0500-0001-0031) for 2 seconds at a time while Bambu Studio is connected to it,
+ * and withdraws it by itself; counted at once, it flashed every key red. A real fault stays, and shows `holdMs` later.
+ * `since` remembers when each error first came, across reports; codes no longer reported are forgotten, so an error
+ * that comes back waits again. `recheckMs` is when the next error kept back is due, if any.
+ */
+export function holdErrors(state: PrinterState, since: Map<string, number>, now: number, holdMs: number): { state: PrinterState; recheckMs?: number } {
+  for (const code of since.keys()) if (!state.errors.includes(code)) since.delete(code);
+  let recheckMs: number | undefined;
+  const errors = state.errors.filter((code) => {
+    const first = since.get(code) ?? now;
+    since.set(code, first);
+    const due = first + holdMs - now;
+    if (due <= 0) return true;
+    recheckMs = Math.min(recheckMs ?? due, due);
+    return false;
+  });
+  if (errors.length === state.errors.length) return { state };
+  const needsYou = state.stage === "paused" || state.stage === "failed" || errors.length > 0;
+  return { state: { ...state, errors, needsYou }, ...(recheckMs === undefined ? {} : { recheckMs }) };
+}
+
 // From ha-bambulab's CURRENT_STAGE_IDS (MIT), shortened for the deck's pixel font.
 const STEPS: Record<number, string> = {
   1: "LEVELING", 2: "HEATING BED", 3: "VIBRATION CAL", 4: "CHANGING", 5: "PAUSED", 6: "RUNOUT",

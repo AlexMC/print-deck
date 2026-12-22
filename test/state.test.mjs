@@ -7,7 +7,7 @@ import { zipSync } from "fflate";
 
 import { payload } from "../.preview/bambu/commands.js";
 import { candidateNames, pngFrom3mf } from "../.preview/bambu/plate.js";
-import { mergeReport, parseState } from "../.preview/bambu/state.js";
+import { holdErrors, mergeReport, parseState } from "../.preview/bambu/state.js";
 import { ACCESS_CODE, mergePrinters, modelName, parsePrinters, studioAccessCodes } from "../.preview/config.js";
 import { pixelText } from "../.preview/pixel.js";
 import { cameraKeySvg, jobKeySvg, printerKeySvg, stripRegionSvg, trayKeySvg } from "../.preview/render.js";
@@ -70,6 +70,25 @@ test("HMS messages the printer prints on through, like the X1C inspecting the fi
   assert.equal(stopped.needsYou, true, "a serious one the printer shows as an error on its screen does");
   const fatal = parseState(mergeReport(structuredClone(x1c), { print: { hms: [{ attr: 0x05000200, code: 0x00010001 }] } }));
   assert.equal(fatal.needsYou, true, "a fatal one always does");
+});
+
+test("an HMS error counts only once the printer has kept it, so one it withdraws by itself never shows", () => {
+  // Seen on the A1 mini after a print, while Bambu Studio was connected: this fatal message for 2 seconds, every
+  // 10 to 70 seconds.
+  const flicker = { print: { gcode_state: "FINISH", hms: [{ attr: 0x05000500, code: 0x00010031 }] } };
+  const raised = parseState(flicker);
+  assert.deepEqual([raised.errors, raised.needsYou], [["0500-0500-0001-0031"], true]);
+  const since = new Map();
+  const first = holdErrors(raised, since, 1000, 10_000);
+  assert.deepEqual([first.state.errors, first.state.needsYou, first.recheckMs], [[], false, 10_000]);
+  const cleared = holdErrors(parseState({ print: { gcode_state: "FINISH", hms: [] } }), since, 3000, 10_000);
+  assert.deepEqual([cleared.state.errors, cleared.recheckMs], [[], undefined]);
+  const again = holdErrors(raised, since, 20_000, 10_000);
+  assert.deepEqual([again.state.errors, again.recheckMs], [[], 10_000], "back after clearing, it waits again");
+  const kept = holdErrors(raised, since, 30_000, 10_000);
+  assert.deepEqual([kept.state.errors, kept.state.needsYou, kept.recheckMs], [["0500-0500-0001-0031"], true, undefined], "kept 10 seconds, it counts");
+  const paused = holdErrors(parseState({ print: { gcode_state: "PAUSE", hms: [{ attr: 0x05000200, code: 0x00010001 }] } }), new Map(), 0, 10_000);
+  assert.deepEqual([paused.state.errors, paused.state.needsYou], [[], true], "a paused printer needs you at once");
 });
 
 test("older firmware fields and packed temperatures both read", () => {

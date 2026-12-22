@@ -4,7 +4,7 @@ import mqtt, { type MqttClient } from "mqtt";
 import type { PrinterConfig } from "../config.js";
 import { isObject } from "../guards.js";
 import { type Command, payload, type Request } from "./commands.js";
-import { mergeReport, OFFLINE, parseState, type PrinterState, type RawReport } from "./state.js";
+import { holdErrors, mergeReport, OFFLINE, parseState, type PrinterState, type RawReport } from "./state.js";
 
 type Log = { info: (message: string) => void; error: (message: string) => void };
 
@@ -15,6 +15,8 @@ export class PrinterOfflineError extends Error {}
 const REPLY_WAIT_MS = 3000;
 const EMIT_THROTTLE_MS = 200;
 const RECONNECT_MS = 5000;
+/** How long an HMS error has to stay before it counts; see holdErrors. */
+const ERROR_HOLD_MS = 10_000;
 /** CONNACK codes for a wrong password: 4 and 5 in MQTT 3.1.1, 134 and 135 in MQTT 5. */
 const REFUSED_CODES = new Set([4, 5, 134, 135]);
 
@@ -30,6 +32,9 @@ export class PrinterConnection {
   private readonly listeners = new Set<() => void>();
   private readonly replies = new Set<(section: string, body: Record<string, unknown>) => void>();
   private emitTimer: NodeJS.Timeout | undefined;
+  /** When each HMS error the printer reports first came, and the timer that lets the next one through. */
+  private readonly errorSince = new Map<string, number>();
+  private holdTimer: NodeJS.Timeout | undefined;
   private failures = 0;
 
   constructor(readonly config: PrinterConfig, private readonly log: Log, private readonly onUnreachable: () => void) {}
@@ -81,6 +86,8 @@ export class PrinterConnection {
 
   stop(): void {
     clearTimeout(this.emitTimer);
+    clearTimeout(this.holdTimer);
+    this.errorSince.clear();
     this.client?.end(true);
     this.client = undefined;
     this.raw = {};
@@ -155,8 +162,11 @@ export class PrinterConnection {
     this.emitTimer = setTimeout(() => this.setState(parseState(this.raw)), EMIT_THROTTLE_MS);
   }
 
-  private setState(state: PrinterState): void {
-    this.state = state;
+  private setState(parsed: PrinterState): void {
+    clearTimeout(this.holdTimer);
+    const held = holdErrors(parsed, this.errorSince, Date.now(), ERROR_HOLD_MS);
+    this.state = held.state;
+    if (held.recheckMs !== undefined) this.holdTimer = setTimeout(() => this.setState(parsed), held.recheckMs);
     for (const listener of this.listeners) listener();
   }
 }
